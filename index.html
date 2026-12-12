@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Don Clicker</title>
+<style>
+html,body{margin:0;background:#fff;color:#000}
+body{min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:24px;padding:24px 16px;box-sizing:border-box;font:600 28px/1.2 system-ui,-apple-system,sans-serif;text-align:center}
+#don{appearance:none;border:0;background:none;padding:0;cursor:pointer;width:min(90vw,486px);-webkit-tap-highlight-color:transparent}
+#don:focus-visible{outline:3px solid #000;outline-offset:6px}
+#don.squish img{animation:squish .14s ease-out}
+@keyframes squish{40%{transform:scale(1.06,.9)}}
+.pop{position:fixed;pointer-events:none;font:700 26px system-ui,-apple-system,sans-serif;color:#000;animation:up .8s ease-out forwards}
+@keyframes up{to{transform:translateY(-80px);opacity:0}}
+@media(prefers-reduced-motion:reduce){#don.squish img{animation:none}.pop{display:none}}
+#don img{display:block;width:100%;aspect-ratio:486/418;object-fit:contain;user-select:none;-webkit-user-drag:none}
+</style>
+</head>
+<body>
+<div id="counter" aria-live="polite">Don Counter: <span id="count">0</span></div>
+<button id="don" aria-label="Click Don"><img id="pic" src="don.png" alt="Don" draggable="false"></button>
+<img src="don-laugh.gif" alt="" hidden>
+<script>
+{
+const pic = document.getElementById('pic');
+const countEl = document.getElementById('count');
+const GIF_MS = 600;
+let count = 0, blob = null, lastUrl = null, timer = null, n = 0;
+try { count = parseInt(localStorage.getItem('don-counter'), 10) || 0; } catch (e) {}
+countEl.textContent = count.toLocaleString();
+
+fetch('don-laugh.gif').then(r => r.blob()).then(b => { blob = b; }).catch(() => {});
+
+// Sound: decode once, restart from the beginning on every click
+let ctx = null, buf = null, src = null;
+const fallback = new Audio('don-laugh-now.mp3'); fallback.preload = 'auto';
+try { ctx = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) {}
+fetch('don-laugh-now.mp3').then(r => r.arrayBuffer()).then(a => ctx && ctx.decodeAudioData(a)).then(b => { if (b) buf = b; }).catch(() => {});
+function playSound() {
+  try {
+    if (ctx && ctx.state === 'suspended') ctx.resume();
+    if (ctx && buf) {
+      fallback.pause();
+      if (src) { try { src.stop(); } catch (e) {} }
+      src = ctx.createBufferSource(); src.buffer = buf; src.connect(ctx.destination); src.start();
+      return;
+    }
+  } catch (e) {}
+  try { fallback.currentTime = 0; const p = fallback.play(); if (p) p.catch(() => {}); } catch (e) {}
+}
+
+const don = document.getElementById('don');
+don.addEventListener('click', e => {
+  playSound();
+  don.classList.remove('squish'); void don.offsetWidth; don.classList.add('squish');
+  const r = don.getBoundingClientRect();
+  const p = document.createElement('div');
+  p.className = 'pop'; p.textContent = '+1';
+  p.style.left = ((e.clientX || r.left + r.width / 2) - 14) + 'px';
+  p.style.top = ((e.clientY || r.top + r.height / 2) - 24) + 'px';
+  document.body.appendChild(p);
+  setTimeout(() => p.remove(), 800);
+
+  n++;
+  let url;
+  if (blob) {
+    url = URL.createObjectURL(blob);
+    if (lastUrl) { const old = lastUrl; setTimeout(() => URL.revokeObjectURL(old), 1000); }
+    lastUrl = url;
+  } else {
+    url = 'don-laugh.gif?r=' + n;
+  }
+  pic.src = url;
+  clearTimeout(timer);
+  timer = setTimeout(() => { pic.src = 'don.png'; }, GIF_MS);
+
+  count++;
+  countEl.textContent = count.toLocaleString();
+  try { localStorage.setItem('don-counter', String(count)); } catch (e) {}
+});
+}
+</script>
+</body>
+</html>
