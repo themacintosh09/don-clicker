@@ -135,7 +135,7 @@
     return rpc('don_board', { p_id: pid }).then(res => {
       serverTotal = res.total; showTotal();
       list.textContent = '';
-      res.top.forEach((row, i) => {
+      res.top.slice(0, 5).forEach((row, i) => {
         const li = document.createElement('li');
         const nm = document.createElement('span'); nm.className = 'n'; nm.textContent = (i + 1) + '. ' + row.name;
         const ct = document.createElement('span'); ct.className = 'c'; ct.textContent = Number(row.clicks).toLocaleString();
@@ -145,7 +145,7 @@
       });
       if (!res.top.length) { const li = document.createElement('li'); li.className = 'empty'; li.textContent = 'No one yet. Be the first!'; list.appendChild(li); }
       if (res.me && res.me.name) {
-        me.textContent = 'You: #' + res.me.rank + ' with ' + Number(res.me.clicks).toLocaleString();
+        me.textContent = 'You: #' + res.me.rank + ' with ' + Number(res.me.clicks).toLocaleString() + ' clicks';
       } else {
         me.textContent = 'Tap Don to get on the board.';
       }

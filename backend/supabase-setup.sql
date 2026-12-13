@@ -442,7 +442,7 @@ begin
   return json_build_object('ok', true, 'name', v_name);
 end $$;
 
--- The global total, the top 50 and (if you pass your id) your own rank.
+-- The global total, the top 5 and (if you pass your id) your own rank.
 create or replace function public.don_board(p_id uuid default null)
 returns json
 language sql stable security definer set search_path = public as $$
@@ -451,7 +451,7 @@ language sql stable security definer set search_path = public as $$
     'top', coalesce((select json_agg(json_build_object('name', name, 'clicks', clicks) order by clicks desc, created_at)
                      from (select name, clicks, created_at from public.don_players
                            where name is not null and clicks > 0
-                           order by clicks desc, created_at limit 50) t), '[]'::json),
+                           order by clicks desc, created_at limit 5) t), '[]'::json),
     'me', (select json_build_object('name', p.name, 'clicks', p.clicks,
                     'rank', case when p.name is null then null else
                       (select count(*) + 1 from public.don_players o
