@@ -133,9 +133,10 @@ function endParty() {
   don.classList.remove('party');
 }
 
-// Rare Don: about 1 in 500 taps plays a surprise prom clip instead of the laugh.
+// Rare Don: every tap has the same flat 1 in 1000 chance (no pity, no streaks) to play a surprise prom clip.
+// It wins over the 100-click celebration if both land on the same tap.
 // Add ?rare to the address to make every tap a Rare Don (for testing).
-const RARE_ODDS = /[?&]rare\b/.test(location.search) ? 1 : 1 / 500;
+const RARE_ODDS = /[?&]rare\b/.test(location.search) ? 1 : 1 / 1000;
 const rare = document.getElementById('rare');
 let rareBuf = null, rareSrc = null, rareOn = false, rareTimer = null;
 const rareEl = new Audio('rare-don.mp3'); rareEl.preload = 'auto';
@@ -203,8 +204,8 @@ don.addEventListener('click', e => { if (e.detail === 0) hit(0, 0); });
 function hit(cx, cy) {
   if (partying) endParty();
   if (rareOn) endRare();
-  const party = (count + 1) % CHEER_EVERY === 0;
-  const lucky = !party && Math.random() < RARE_ODDS;
+  const lucky = Math.random() < RARE_ODDS;
+  const party = !lucky && (count + 1) % CHEER_EVERY === 0;
   if (!party && !lucky) playSound();
   don.classList.remove('squish'); void don.offsetWidth; don.classList.add('squish');
   const r = don.getBoundingClientRect();
