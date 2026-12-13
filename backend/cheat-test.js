@@ -29,7 +29,7 @@ async function powerups() {
 
   // P1. Make one up
   r = await rpc('don_catch', { p_id: pid, p_ticket: id() });
-  report('Catch evil glasses with a made-up ticket', '20s of x5', 0, !r.body.ok, r.body.reason);
+  report('Catch evil glasses with a made-up ticket', '15s of x5', 0, !r.body.ok, r.body.reason);
 
   // P2. Claim boosted taps with no power-up
   await sleep(2100); r = await sub(0, 100);
@@ -49,10 +49,10 @@ async function powerups() {
   // P4. Another player steals the ticket
   const other = id(); await rpc('don_submit', { p_id: other, p_seq: 1, p_clicks: 5 });
   r = await rpc('don_catch', { p_id: other, p_ticket: spawn.ticket });
-  report("Catch someone else's glasses with their ticket", '20s of x5', 0, !r.body.ok, r.body.reason);
+  report("Catch someone else's glasses with their ticket", '15s of x5', 0, !r.body.ok, r.body.reason);
 
   // P5. 30 catches at once with the real ticket
-  const caughtAt = Date.now(); // the server's 20 seconds start a moment after this
+  const caughtAt = Date.now(); // the server's 15 seconds start a moment after this
   const cs = await Promise.all(Array.from({ length: 30 }, () => rpc('don_catch', { p_id: pid, p_ticket: spawn.ticket })));
   const oks = cs.filter(x => x.body.ok).length;
   report('Catch the same glasses 30 times at once', '30 power-ups', oks, oks === 1, `${oks} of 30 worked`);
@@ -69,28 +69,28 @@ async function powerups() {
   // P8. Daily cap: pretend the player already hit 49,990 today
   sql(`update don_players set day_clicks = 49990 where id = '${pid}'`);
   let normal = 0, boostTaps = 0, bonus = 0;
-  while (Date.now() - caughtAt < 19000) { await sleep(2100); r = await sub(1000, 1000); normal += r.body.accepted; boostTaps += r.body.boost; bonus += r.body.bonus; }
-  report('During x5, claim 1,000 normal + 1,000 x5 taps every 2s', 'unlimited', normal + bonus, boostTaps <= 20 * 20 + 10,
+  while (Date.now() - caughtAt < 14000) { await sleep(2100); r = await sub(1000, 1000); normal += r.body.accepted; boostTaps += r.body.boost; bonus += r.body.bonus; }
+  report('During x5, claim 1,000 normal + 1,000 x5 taps every 2s', 'unlimited', normal + bonus, boostTaps <= 20 * 15 + 10,
     `${boostTaps} x5 taps paid (${bonus} clicks, not limited by the daily cap); normal taps stopped at the cap: ${normal}`);
   console.log(`(clicks counted today toward the 50,000 cap: ${sql(`select day_clicks from don_players where id = '${pid}'`)})`);
 
-  // P9. Keep claiming x5 after the 20 seconds are over
-  await sleep(Math.max(0, caughtAt + 21000 - Date.now()));
+  // P9. Keep claiming x5 after the 15 seconds are over
+  await sleep(Math.max(2100, caughtAt + 16000 - Date.now()));
   sql(`update don_players set day_clicks = 0 where id = '${pid}'`);
   const used = +sql(`select pu_taps from don_players where id = '${pid}'`);
   r = await sub(0, 200);
-  report('Claim x5 taps after the 20 seconds ran out', 1000, r.body.bonus, used + r.body.boost <= 410, `${r.body.boost} more x5 taps paid (window total ${used + r.body.boost} of max 410)`);
+  report('Claim x5 taps after the 15 seconds ran out', 1000, r.body.bonus, used + r.body.boost <= 310, `${r.body.boost} more x5 taps paid (window total ${used + r.body.boost} of max 310)`);
 
   // P10. Catch the same glasses again later
   r = await rpc('don_catch', { p_id: pid, p_ticket: spawn.ticket });
-  report('Catch the same glasses a second time', '20s of x5', 0, !r.body.ok, r.body.reason);
+  report('Catch the same glasses a second time', '15s of x5', 0, !r.body.ok, r.body.reason);
 
   // P11. Catch glasses after they floated away
   sql(`update don_players set pu_need = 0 where id = '${pid}'`); await sleep(2100);
   r = await sub(10); const s2 = r.body.spawn;
   sql(`update don_players set pu_ticket_exp = now() - interval '1 second' where id = '${pid}'`);
   r = await rpc('don_catch', { p_id: pid, p_ticket: s2.ticket });
-  report('Catch glasses after they already disappeared', '20s of x5', 0, !r.body.ok, r.body.reason);
+  report('Catch glasses after they already disappeared', '15s of x5', 0, !r.body.ok, r.body.reason);
 
   // P12. Farm glasses from one internet address
   IP = '10.0.1.2'; const farm = id(); let fs = 0, fseq = 0;

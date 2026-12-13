@@ -62,7 +62,8 @@ body{min-height:100vh;min-height:100svh;display:flex;flex-direction:column;align
 #pu.on{opacity:1}
 #pu.got{transition:opacity .25s,scale .25s;opacity:0;scale:1.6}
 #pu img{display:block;width:100%;pointer-events:none;-webkit-user-drag:none;filter:drop-shadow(0 4px 8px rgba(0,0,0,.35))}
-#evil-timer{font-size:.62em;font-weight:700;color:#b00000;margin-top:6px;font-variant-numeric:tabular-nums}
+#counter.evil>.lbl,#counter.evil>#count{color:#b00000;font-size:1.4em;font-weight:800}
+#evil-timer{font-size:.75em;font-weight:700;color:#b00000;margin-top:6px;font-variant-numeric:tabular-nums}
 #evil-timer[hidden]{display:none}
 .pop.evil{color:#b00000}
 #gate{position:fixed;inset:0;z-index:10;background:#fff;display:flex;align-items:center;justify-content:center;padding:20px}
@@ -75,7 +76,7 @@ body{min-height:100vh;min-height:100svh;display:flex;flex-direction:column;align
 </style>
 </head>
 <body>
-<div id="counter" aria-live="polite">Don Counter: <span id="count">0</span><div id="global" hidden>Everyone's Don Counter: <span id="gcount">0</span></div><div id="evil-timer" hidden></div></div>
+<div id="counter" aria-live="polite"><span class="lbl" id="lbl">Don Counter</span><span class="lbl">: </span><span id="count">0</span><div id="global" hidden>Everyone's Don Counter: <span id="gcount">0</span></div><div id="evil-timer" hidden></div></div>
 <details id="lb" hidden><summary>🏆 Leaderboard</summary><div class="panel">
 <h2>All-time leaderboard</h2>
 <p id="lb-me"></p>
@@ -218,6 +219,7 @@ const POWERUPS = {
   'evil-glasses': { hum: 'glasses-hum.mp3', got: 'evil-laugh.mp3', songs: ['evil-song-1.mp3', 'evil-song-2.mp3', 'evil-song-3.mp3'] }
 };
 const puEl = document.getElementById('pu'), evilTimer = document.getElementById('evil-timer');
+const counterEl = document.getElementById('counter'), lblEl = document.getElementById('lbl');
 let pu = null;              // the one floating now
 let evilOn = false, evilMult = 1, evilEnd = 0, evilPreview = false, evilSong = null, evilTick = null;
 function spawnPowerup(s) {
@@ -274,7 +276,7 @@ function catchPowerup(e) {
   playUrl(p.def.got);
   puEl.classList.add('got'); puEl.style.pointerEvents = 'none';
   setTimeout(() => { if (!pu) { puEl.hidden = true; puEl.className = ''; } }, 300);
-  if (p.s.preview) { startEvil({ mult: 5, secs: 20 }, p.song, true); return; }
+  if (p.s.preview) { startEvil({ mult: 5, secs: 15 }, p.song, true); return; }
   if (window.donCatch) window.donCatch(p.s.ticket).then(res => { if (res && res.ok) startEvil(res, p.song, false); }).catch(() => {});
 }
 puEl.addEventListener('pointerdown', catchPowerup);
@@ -282,21 +284,23 @@ puEl.addEventListener('click', e => { if (e.detail === 0) catchPowerup(e); });
 function startEvil(res, song, preview) {
   if (partying) endParty();
   evilOn = true; evilMult = res.mult || 5; evilPreview = preview;
-  evilEnd = performance.now() + (res.secs || 20) * 1000;
+  evilEnd = performance.now() + (res.secs || 15) * 1000;
   window.donBoostMult = evilMult;
   clearTimeout(timer); pic.src = 'don-evil.png';
   evilSong = playUrl(song);
   const tick = () => {
     const left = Math.ceil((evilEnd - performance.now()) / 1000);
     if (left <= 0) return endEvil();
-    evilTimer.textContent = `😎 Evil Don x${evilMult} · ${left}s`;
+    evilTimer.textContent = `x${evilMult} · ${left}s`;
     evilTimer.hidden = false;
   };
+  lblEl.textContent = 'Evil Don'; counterEl.classList.add('evil');
   tick(); clearInterval(evilTick); evilTick = setInterval(tick, 200);
 }
 function endEvil() {
   evilOn = false; clearInterval(evilTick);
   evilTimer.hidden = true;
+  lblEl.textContent = 'Don Counter'; counterEl.classList.remove('evil');
   if (evilSong) { evilSong.stop(700); evilSong = null; }
   clearTimeout(timer); pic.src = 'don.png';
 }
