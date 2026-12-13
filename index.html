@@ -13,7 +13,7 @@
 html,body{margin:0;background:#fff;color:#000;touch-action:manipulation;-webkit-tap-highlight-color:transparent;-webkit-text-size-adjust:100%;overscroll-behavior:none}
 body{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 body{min-height:100vh;min-height:100svh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:24px;padding:max(16px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) max(16px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left));box-sizing:border-box;font:600 clamp(22px,6vw,28px)/1.2 system-ui,-apple-system,sans-serif;text-align:center}
-#don{appearance:none;border:0;background:none;padding:0;cursor:pointer;width:min(92vw,486px,calc((100svh - 110px) * 486 / 418));touch-action:manipulation;-webkit-tap-highlight-color:transparent;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
+#don{appearance:none;border:0;background:none;padding:0;cursor:pointer;width:min(92vw,486px,calc((100svh - 110px) * 486 / 418));touch-action:none;-webkit-tap-highlight-color:transparent;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
 #don img,#don video{-webkit-touch-callout:none;pointer-events:none}
 #don:focus-visible{outline:3px solid #000;outline-offset:6px}
 #don.squish img{animation:squish .14s ease-out}
@@ -116,7 +116,14 @@ function unlockAudio() {
   [applauseEl].forEach(a => { try { a.muted = true; const p = a.play(); if (p) p.then(() => { a.pause(); a.currentTime = 0; a.muted = false; }).catch(() => { a.muted = false; }); } catch (e) {} });
 }
 ['pointerdown', 'touchstart', 'keydown'].forEach(t => document.addEventListener(t, unlockAudio, { once: true, passive: true }));
-don.addEventListener('click', e => {
+// Count every finger: each touch point fires its own pointerdown, even while another finger is still down.
+// Clicks only count when they come from the keyboard (Enter/Space), so a tap is never counted twice.
+don.addEventListener('pointerdown', e => {
+  if (e.pointerType === 'mouse' && e.button !== 0) return;
+  hit(e.clientX, e.clientY);
+});
+don.addEventListener('click', e => { if (e.detail === 0) hit(0, 0); });
+function hit(cx, cy) {
   if (partying) endParty();
   const party = (count + 1) % CHEER_EVERY === 0;
   if (!party) playSound();
@@ -124,8 +131,8 @@ don.addEventListener('click', e => {
   const r = don.getBoundingClientRect();
   const p = document.createElement('div');
   p.className = 'pop'; p.textContent = '+1';
-  p.style.left = ((e.clientX || r.left + r.width / 2) - 14) + 'px';
-  p.style.top = ((e.clientY || r.top + r.height / 2) - 24) + 'px';
+  p.style.left = ((cx || r.left + r.width / 2) - 14) + 'px';
+  p.style.top = ((cy || r.top + r.height / 2) - 24) + 'px';
   document.body.appendChild(p);
   setTimeout(() => p.remove(), 800);
 
@@ -148,7 +155,7 @@ don.addEventListener('click', e => {
 
   countEl.textContent = count.toLocaleString();
   try { localStorage.setItem('don-counter', String(count)); } catch (e) {}
-});
+}
 }
 </script>
 </body>
