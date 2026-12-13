@@ -50,10 +50,6 @@ body{min-height:100vh;min-height:100svh;display:flex;flex-direction:column;align
 #lb summary:focus-visible{outline:3px solid #000;outline-offset:2px}
 #lb .panel{margin-top:8px;width:min(300px,calc(100vw - 20px));max-height:min(70vh,520px);overflow:auto;background:#fff;border:1px solid #ddd;border-radius:14px;box-shadow:0 8px 30px rgba(0,0,0,.12);padding:14px;box-sizing:border-box}
 #lb h2{font-size:16px;margin:0 0 10px}
-#lb form{display:flex;gap:6px}
-#lb input{flex:1;min-width:0;font:16px system-ui,-apple-system,sans-serif;padding:7px 9px;border:1px solid #ccc;border-radius:8px;-webkit-user-select:text;user-select:text}
-#lb button{font:600 15px system-ui,-apple-system,sans-serif;padding:7px 12px;border:0;border-radius:8px;background:#000;color:#fff;cursor:pointer}
-#lb-msg{min-height:1.3em;font-size:13px;color:#666;margin:4px 0 6px}
 #lb-me{font-size:14px;margin:0 0 8px;color:#333}
 #lb ol{list-style:none;margin:0;padding:0}
 #lb li{display:flex;justify-content:space-between;gap:10px;padding:5px 2px;border-top:1px solid #f0f0f0}
@@ -74,8 +70,6 @@ body{min-height:100vh;min-height:100svh;display:flex;flex-direction:column;align
 <div id="counter" aria-live="polite">Don Counter: <span id="count">0</span><div id="global" hidden>Everyone's Don Counter: <span id="gcount">0</span></div></div>
 <details id="lb" hidden><summary>🏆 Leaderboard</summary><div class="panel">
 <h2>All-time leaderboard</h2>
-<form id="lb-form" autocomplete="off"><input id="lb-name" maxlength="16" placeholder="Your name" aria-label="Your name" enterkeyhint="done"><button type="submit">Save</button></form>
-<div id="lb-msg" aria-live="polite"></div>
 <p id="lb-me"></p>
 <ol id="lb-list"></ol>
 </div></details>
