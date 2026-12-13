@@ -61,6 +61,13 @@ body{min-height:100vh;min-height:100svh;display:flex;flex-direction:column;align
 #lb li .c{font-variant-numeric:tabular-nums}
 #lb li.me{font-weight:700}
 #lb li.empty{color:#777}
+#gate{position:fixed;inset:0;z-index:10;background:#fff;display:flex;align-items:center;justify-content:center;padding:20px}
+#gate[hidden]{display:none}
+#gate form{display:flex;flex-direction:column;gap:12px;width:min(320px,100%)}
+#gate h1{font-size:1em;margin:0}
+#gate input{font:500 18px system-ui,-apple-system,sans-serif;padding:12px 14px;border:1px solid #ccc;border-radius:10px;text-align:center;-webkit-user-select:text;user-select:text}
+#gate button{font:600 18px system-ui,-apple-system,sans-serif;padding:12px;border:0;border-radius:10px;background:#000;color:#fff;cursor:pointer}
+#gate-msg{min-height:1.3em;font-size:14px;font-weight:500;color:#b00}
 </style>
 </head>
 <body>
@@ -73,6 +80,9 @@ body{min-height:100vh;min-height:100svh;display:flex;flex-direction:column;align
 <ol id="lb-list"></ol>
 </div></details>
 <button id="don" aria-label="Click Don"><img id="pic" src="don.png" alt="Don" draggable="false"><video id="cheer" src="don-cheer.mp4" muted loop playsinline preload="auto" aria-label="Don cheering"></video><video id="rare" src="rare-don.mp4" muted playsinline preload="auto" aria-label="Rare Don at the prom"></video></button>
+<div id="gate" hidden><form id="gate-form" autocomplete="off"><h1>What's your name?</h1>
+<input id="gate-name" maxlength="16" placeholder="Your name" aria-label="Your name" enterkeyhint="go">
+<button type="submit">Start clicking</button><div id="gate-msg" aria-live="polite"></div></form></div>
 <img src="don-laugh.gif" alt="" hidden>
 <script>
 {
@@ -202,8 +212,9 @@ don.addEventListener('pointerdown', e => {
 });
 don.addEventListener('click', e => { if (e.detail === 0) hit(0, 0); });
 function hit(cx, cy) {
+  if (rareOn) return; // Rare Don can't be skipped: taps during the clip do nothing
+  if (window.donNeedsName && window.donNeedsName()) return; // name first
   if (partying) endParty();
-  if (rareOn) endRare();
   const lucky = Math.random() < RARE_ODDS;
   const party = !lucky && (count + 1) % CHEER_EVERY === 0;
   if (!party && !lucky) playSound();
