@@ -3,8 +3,8 @@
 // this file only batches clicks and shows the results.
 (() => {
   // Fill these two in from Supabase (Connect button, or Settings > API Keys). Both are safe to be public.
-  const SUPABASE_URL = '';
-  const SUPABASE_KEY = '';
+  const SUPABASE_URL = 'https://qwjpjiqnepccquilecwn.supabase.co';
+  const SUPABASE_KEY = 'sb_publishable_ndmcvbKkAClkzPJe8r-Zvw_lPWyZkmz';
   if (!SUPABASE_URL || !SUPABASE_KEY) return; // not set up yet: the page works exactly as before
 
   const SEND_EVERY_MS = 8000;   // clicks are saved up and sent in one batch this often
