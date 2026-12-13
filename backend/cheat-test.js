@@ -1,12 +1,17 @@
 // Simulated cheaters against the Don Counter backend.
 // Example: node backend/cheat-test.js https://YOUR-PROJECT.supabase.co sb_publishable_...
+// Local test copy (PostgREST on port 3998, Postgres socket in /tmp/pgd): node backend/cheat-test.js http://localhost:3998 x local
+// Power-ups only: add "powerups" at the end.
 // Only run it against your own Don Counter database, before launch. It adds unnamed test players and a few
 // thousand clicks to the global total; afterwards wipe them in the SQL Editor with:
 //   truncate public.don_players, public.don_ips; update public.don_total set total = 0;
-const BASE = (process.argv[2] || 'http://localhost:3998').replace(/\/$/, '') + '/rest/v1';
+const LOCAL = process.argv[4] === 'local', ONLY_PU = process.argv.includes('powerups');
+const BASE = (process.argv[2] || 'http://localhost:3998').replace(/\/$/, '') + (LOCAL ? '' : '/rest/v1');
 const KEY = process.argv[3] || 'test';
 const H = { apikey: KEY, 'Content-Type': 'application/json' };
-let IP = '10.0.0.1'; const LOCAL = process.argv[4] === 'local';
+let IP = '10.0.0.1';
+// local copy only: change the clock-based state directly, so we don't have to tap for 3 to 6 real minutes
+const sql = q => require('child_process').execSync(`psql -h /tmp/pgd -p 5499 -U postgres -qtA -c "${q}"`).toString().trim();
 const rpc = (fn, a, extra = {}) => fetch(`${BASE}/rpc/${fn}`, { method: 'POST', headers: { ...H, ...(LOCAL ? { 'cf-connecting-ip': IP } : {}), ...extra }, body: JSON.stringify(a) }).then(async r => ({ status: r.status, body: await r.json().catch(() => null) }));
 const raw = (path, method, body) => fetch(`${BASE}/${path}`, { method, headers: { ...H, Prefer: 'return=representation' }, body: body && JSON.stringify(body) }).then(async r => ({ status: r.status, body: await r.text() }));
 const id = () => crypto.randomUUID();
@@ -16,7 +21,93 @@ const report = (name, claimed, got, blocked, note = '') => { results.push({ name
 const score = async pid => (await rpc('don_board', { p_id: pid })).body.me?.clicks ?? 0;
 const total = async () => (await rpc('don_board', {})).body.total;
 
+async function powerups() {
+  IP = '10.0.1.1';
+  const pid = id(); let seq = 0; let r;
+  const sub = (clicks, boost = 0, s = ++seq) => rpc('don_submit', { p_id: pid, p_seq: s, p_clicks: clicks, p_boost: boost });
+  r = await sub(20);
+
+  // P1. Make one up
+  r = await rpc('don_catch', { p_id: pid, p_ticket: id() });
+  report('Catch evil glasses with a made-up ticket', '20s of x5', 0, !r.body.ok, r.body.reason);
+
+  // P2. Claim boosted taps with no power-up
+  await sleep(2100); r = await sub(0, 100);
+  report('Claim 100 x5 taps with no glasses caught', 500, r.body.bonus, r.body.bonus === 0, `paid as ${r.body.accepted} normal taps`);
+
+  // P3. Tap like a bot for 30 s: glasses must not show up early (they need 3 to 6 minutes of tapping)
+  let spawns = 0; const t0 = Date.now();
+  while (Date.now() - t0 < 30000) { await sleep(2100); r = await sub(40); if (r.body.spawn) spawns++; }
+  report('Bot taps nonstop for 30s to make glasses appear', 'glasses', spawns, spawns === 0, `${spawns} appeared`);
+
+  if (!LOCAL) return;
+  // jump ahead: pretend this player has tapped for 6 minutes
+  sql(`update don_players set pu_need = 0 where id = '${pid}'`);
+  await sleep(2100); r = await sub(10); const spawn = r.body.spawn;
+  console.log(`(after 6 minutes of tapping the glasses appeared: ${!!spawn}, kind ${spawn && spawn.kind}, floats ${spawn && spawn.float_secs}s)`);
+
+  // P4. Another player steals the ticket
+  const other = id(); await rpc('don_submit', { p_id: other, p_seq: 1, p_clicks: 5 });
+  r = await rpc('don_catch', { p_id: other, p_ticket: spawn.ticket });
+  report("Catch someone else's glasses with their ticket", '20s of x5', 0, !r.body.ok, r.body.reason);
+
+  // P5. 30 catches at once with the real ticket
+  const caughtAt = Date.now(); // the server's 20 seconds start a moment after this
+  const cs = await Promise.all(Array.from({ length: 30 }, () => rpc('don_catch', { p_id: pid, p_ticket: spawn.ticket })));
+  const oks = cs.filter(x => x.body.ok).length;
+  report('Catch the same glasses 30 times at once', '30 power-ups', oks, oks === 1, `${oks} of 30 worked`);
+
+  // P6. Claim 1,000 boosted taps the moment the glasses are caught
+  await sleep(2100); r = await sub(0, 1000);
+  const fast = r.body.boost; const el = (Date.now() - caughtAt) / 1000;
+  report('Claim 1,000 x5 taps 2 seconds after catching', 5000, r.body.bonus, fast <= 20 * el + 10, `${fast} taps paid x5 after ${el.toFixed(2)}s (max is 20 per second + 10)`);
+
+  // P7. Replay that boosted batch
+  const b4 = await score(pid); r = await sub(0, 1000, seq);
+  report('Replay the boosted request', 5000, (await score(pid)) - b4, !r.body.ok, r.body.reason);
+
+  // P8. Daily cap: pretend the player already hit 49,990 today
+  sql(`update don_players set day_clicks = 49990 where id = '${pid}'`);
+  let normal = 0, boostTaps = 0, bonus = 0;
+  while (Date.now() - caughtAt < 19000) { await sleep(2100); r = await sub(1000, 1000); normal += r.body.accepted; boostTaps += r.body.boost; bonus += r.body.bonus; }
+  report('During x5, claim 1,000 normal + 1,000 x5 taps every 2s', 'unlimited', normal + bonus, boostTaps <= 20 * 20 + 10,
+    `${boostTaps} x5 taps paid (${bonus} clicks, not limited by the daily cap); normal taps stopped at the cap: ${normal}`);
+  console.log(`(clicks counted today toward the 50,000 cap: ${sql(`select day_clicks from don_players where id = '${pid}'`)})`);
+
+  // P9. Keep claiming x5 after the 20 seconds are over
+  await sleep(Math.max(0, caughtAt + 21000 - Date.now()));
+  sql(`update don_players set day_clicks = 0 where id = '${pid}'`);
+  const used = +sql(`select pu_taps from don_players where id = '${pid}'`);
+  r = await sub(0, 200);
+  report('Claim x5 taps after the 20 seconds ran out', 1000, r.body.bonus, used + r.body.boost <= 410, `${r.body.boost} more x5 taps paid (window total ${used + r.body.boost} of max 410)`);
+
+  // P10. Catch the same glasses again later
+  r = await rpc('don_catch', { p_id: pid, p_ticket: spawn.ticket });
+  report('Catch the same glasses a second time', '20s of x5', 0, !r.body.ok, r.body.reason);
+
+  // P11. Catch glasses after they floated away
+  sql(`update don_players set pu_need = 0 where id = '${pid}'`); await sleep(2100);
+  r = await sub(10); const s2 = r.body.spawn;
+  sql(`update don_players set pu_ticket_exp = now() - interval '1 second' where id = '${pid}'`);
+  r = await rpc('don_catch', { p_id: pid, p_ticket: s2.ticket });
+  report('Catch glasses after they already disappeared', '20s of x5', 0, !r.body.ok, r.body.reason);
+
+  // P12. Farm glasses from one internet address
+  IP = '10.0.1.2'; const farm = id(); let fs = 0, fseq = 0;
+  await rpc('don_submit', { p_id: farm, p_seq: ++fseq, p_clicks: 5 });
+  for (let i = 0; i < 60; i++) {
+    sql(`update don_players set pu_need = 0, pu_ticket = null, last_at = now() - interval '3 seconds' where id = '${farm}'`);
+    r = await rpc('don_submit', { p_id: farm, p_seq: ++fseq, p_clicks: 5 }); if (r.body.spawn) fs++;
+  }
+  report('Make glasses appear 60 times in an hour from one address', 60, fs, fs <= 40, `${fs} appeared (limit 40 per hour per address)`);
+
+  // P13. The power-up list itself
+  r = await raw('don_powerups?kind=eq.evil-glasses', 'PATCH', { mult: 100, secs: 120 }); report('Make the glasses x100 for 2 minutes by editing the table', '-', 0, r.status >= 400, `HTTP ${r.status}`);
+  r = await raw('don_players?select=pu_ticket', 'GET'); report("Read everyone's glasses tickets", '-', 0, r.status >= 400, `HTTP ${r.status}`);
+}
+
 (async () => {
+  if (ONLY_PU) { await powerups(); return summary(); }
   // 1. One giant forged batch
   let p = id(); let r = await rpc('don_submit', { p_id: p, p_seq: 1, p_clicks: 1000000 });
   report('Send 1,000,000 clicks in one request', 1000000, await score(p), r.body?.ok === false, r.body?.reason);
@@ -78,7 +169,11 @@ const total = async () => (await rpc('don_board', {})).body.total;
   }
   r = await rpc('don_set_name', { p_id: id(), p_name: 'NoClicks' }); report('Join the board without ever clicking', '-', 0, !r.body.ok, r.body.reason);
 
+  await powerups();
+  summary();
+})();
+function summary() {
   const bad = results.filter(x => !x.blocked);
   console.log(`\n${results.length - bad.length} of ${results.length} cheat attempts blocked or clamped.`);
   if (bad.length) console.log('Got through:', bad.map(x => x.name));
-})();
+}

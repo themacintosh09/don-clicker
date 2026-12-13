@@ -57,6 +57,14 @@ body{min-height:100vh;min-height:100svh;display:flex;flex-direction:column;align
 #lb li .c{font-variant-numeric:tabular-nums}
 #lb li.me{font-weight:700}
 #lb li.empty{color:#777}
+#pu{position:fixed;left:0;top:0;z-index:6;width:min(34vw,150px);padding:0;border:0;background:none;cursor:pointer;touch-action:none;opacity:0;transition:opacity .4s;-webkit-tap-highlight-color:transparent}
+#pu[hidden]{display:none}
+#pu.on{opacity:1}
+#pu.got{transition:opacity .25s,scale .25s;opacity:0;scale:1.6}
+#pu img{display:block;width:100%;pointer-events:none;-webkit-user-drag:none;filter:drop-shadow(0 4px 8px rgba(0,0,0,.35))}
+#evil-timer{font-size:.62em;font-weight:700;color:#b00000;margin-top:6px;font-variant-numeric:tabular-nums}
+#evil-timer[hidden]{display:none}
+.pop.evil{color:#b00000}
 #gate{position:fixed;inset:0;z-index:10;background:#fff;display:flex;align-items:center;justify-content:center;padding:20px}
 #gate[hidden]{display:none}
 #gate form{display:flex;flex-direction:column;gap:12px;width:min(320px,100%)}
@@ -67,17 +75,18 @@ body{min-height:100vh;min-height:100svh;display:flex;flex-direction:column;align
 </style>
 </head>
 <body>
-<div id="counter" aria-live="polite">Don Counter: <span id="count">0</span><div id="global" hidden>Everyone's Don Counter: <span id="gcount">0</span></div></div>
+<div id="counter" aria-live="polite">Don Counter: <span id="count">0</span><div id="global" hidden>Everyone's Don Counter: <span id="gcount">0</span></div><div id="evil-timer" hidden></div></div>
 <details id="lb" hidden><summary>🏆 Leaderboard</summary><div class="panel">
 <h2>All-time leaderboard</h2>
 <p id="lb-me"></p>
 <ol id="lb-list"></ol>
 </div></details>
 <button id="don" aria-label="Click Don"><img id="pic" src="don.png" alt="Don" draggable="false"><video id="cheer" src="don-cheer.mp4" muted loop playsinline preload="auto" aria-label="Don cheering"></video><video id="rare" src="rare-don.mp4" muted playsinline preload="auto" aria-label="Rare Don at the prom"></video></button>
+<button id="pu" hidden aria-label="Evil glasses! Tap them"><img src="evil-glasses.png" alt="" draggable="false"></button>
 <div id="gate" hidden><form id="gate-form" autocomplete="off"><h1>Enter your name</h1>
 <input id="gate-name" maxlength="16" placeholder="Your name" aria-label="Your name" enterkeyhint="go">
 <button type="submit">Start clicking</button><div id="gate-msg" aria-live="polite"></div></form></div>
-<img src="don-laugh.gif" alt="" hidden>
+<img src="don-laugh.gif" alt="" hidden><img src="don-evil.png" alt="" hidden>
 <script>
 {
 const pic = document.getElementById('pic');
@@ -88,6 +97,8 @@ try { count = parseInt(localStorage.getItem('don-counter'), 10) || 0; } catch (e
 countEl.textContent = count.toLocaleString();
 
 fetch('don-laugh.gif').then(r => r.blob()).then(b => { blob = b; }).catch(() => {});
+let evilBlob = null;
+fetch('don-evil.gif').then(r => r.blob()).then(b => { evilBlob = b; }).catch(() => {});
 
 // Sound: decode once, restart from the beginning on every click
 let ctx = null, buf = null, src = null;
@@ -171,6 +182,130 @@ function endRare() {
 }
 rare.addEventListener('ended', endRare);
 
+// ---------- sound helpers for power-ups ----------
+const bufs = {};
+function loadBuf(url) {
+  if (!bufs[url]) bufs[url] = fetch(url).then(r => r.arrayBuffer()).then(a => ctx ? ctx.decodeAudioData(a) : null).catch(() => null);
+  return bufs[url];
+}
+// plays a sound; returns something with stop() (fades out). Falls back to a plain audio player.
+function playUrl(url, opts) {
+  const o = opts || {}, vol = o.volume == null ? 1 : o.volume;
+  let stopped = false, node = null, g = null, el = null;
+  const fallback = () => { if (stopped) return; el = new Audio(url); el.loop = !!o.loop; el.volume = Math.min(1, vol); const p = el.play(); if (p) p.catch(() => {}); };
+  loadBuf(url).then(b => {
+    if (stopped) return;
+    if (!ctx || !b) return fallback();
+    try {
+      if (ctx.state === 'suspended') ctx.resume();
+      g = ctx.createGain(); g.gain.value = vol; g.connect(ctx.destination);
+      node = ctx.createBufferSource(); node.buffer = b; node.loop = !!o.loop; node.connect(g); node.start();
+    } catch (e) { fallback(); }
+  });
+  return { stop(fadeMs) {
+    stopped = true;
+    const f = (fadeMs || 0) / 1000;
+    try { if (g && node) { const t = ctx.currentTime; g.gain.setValueAtTime(g.gain.value, t); g.gain.linearRampToValueAtTime(0, t + f); node.stop(t + f + .05); } } catch (e) {}
+    if (el) { try { el.pause(); } catch (e) {} }
+  } };
+}
+
+// ---------- power-ups (evil glasses) ----------
+// The server decides when one appears and hands out a secret ticket (online.js), checks the catch,
+// and only pays boosted taps inside its own window. This part just shows it.
+// Add ?evil to the address to see one a few seconds after your first tap (preview: taps still count x1 online).
+const POWERUPS = {
+  'evil-glasses': { hum: 'glasses-hum.mp3', got: 'evil-laugh.mp3', songs: ['evil-song-1.mp3', 'evil-song-2.mp3', 'evil-song-3.mp3'] }
+};
+const puEl = document.getElementById('pu'), evilTimer = document.getElementById('evil-timer');
+let pu = null;              // the one floating now
+let evilOn = false, evilMult = 1, evilEnd = 0, evilPreview = false, evilSong = null, evilTick = null;
+function spawnPowerup(s) {
+  const def = POWERUPS[s && s.kind];
+  if (!def || pu || evilOn) return;
+  const song = def.songs[Math.floor(Math.random() * def.songs.length)];
+  loadBuf(song); loadBuf(def.got);  // get them ready before the catch
+  const vw = innerWidth, vh = innerHeight;
+  puEl.hidden = false; puEl.className = '';
+  const w = puEl.offsetWidth, h = puEl.offsetHeight || w * .4;
+  const ang = Math.random() * Math.PI * 2, speed = 45 + Math.random() * 40; // pixels per second
+  pu = { s, def, song, x: Math.random() * Math.max(1, vw - w), y: Math.random() * Math.max(1, vh - h), vx: Math.cos(ang) * speed, vy: Math.sin(ang) * speed,
+         w, h, age: 0, last: performance.now(), spin: Math.random() * 6, hum: null, frame: 0 };
+  puEl.style.transform = `translate(${pu.x}px,${pu.y}px)`;
+  requestAnimationFrame(() => { if (pu) puEl.classList.add('on'); });
+  pu.frame = requestAnimationFrame(floatStep);
+}
+function floatStep(now) {
+  if (!pu) return;
+  const dt = Math.min(1, (now - pu.last) / 1000); pu.last = now;
+  if (rareOn) { // Rare Don is on: hide and wait
+    puEl.classList.remove('on'); puEl.style.pointerEvents = 'none';
+    if (pu.hum) { pu.hum.stop(200); pu.hum = null; }
+    pu.frame = requestAnimationFrame(floatStep); return;
+  }
+  puEl.style.pointerEvents = '';
+  if (!pu.hum) pu.hum = playUrl(pu.def.hum, { loop: true, volume: .35 });
+  pu.age += dt;
+  const vw = innerWidth, vh = innerHeight;
+  pu.x += pu.vx * Math.min(dt, .1); pu.y += pu.vy * Math.min(dt, .1);
+  if (pu.x < 0) { pu.x = 0; pu.vx = Math.abs(pu.vx); } else if (pu.x > vw - pu.w) { pu.x = Math.max(0, vw - pu.w); pu.vx = -Math.abs(pu.vx); }
+  if (pu.y < 0) { pu.y = 0; pu.vy = Math.abs(pu.vy); } else if (pu.y > vh - pu.h) { pu.y = Math.max(0, vh - pu.h); pu.vy = -Math.abs(pu.vy); }
+  const t = pu.age + pu.spin;
+  puEl.style.transform = `translate(${pu.x}px,${pu.y + Math.sin(t * 2.2) * 6}px) rotate(${Math.sin(t * 1.3) * 9}deg)`;
+  const left = pu.s.float_secs - pu.age;
+  if (left <= 0) return endFloat();
+  puEl.classList.toggle('on', left > .8);  // fade away at the end
+  pu.frame = requestAnimationFrame(floatStep);
+}
+function endFloat() {
+  if (!pu) return;
+  cancelAnimationFrame(pu.frame);
+  if (pu.hum) pu.hum.stop(300);
+  pu = null; puEl.classList.remove('on'); puEl.style.pointerEvents = 'none';
+  setTimeout(() => { if (!pu) puEl.hidden = true; }, 450);
+}
+function catchPowerup(e) {
+  if (e) { e.preventDefault(); e.stopPropagation(); }
+  if (!pu || rareOn) return;
+  const p = pu;
+  cancelAnimationFrame(p.frame);
+  if (p.hum) p.hum.stop(80);
+  pu = null;
+  playUrl(p.def.got);
+  puEl.classList.add('got'); puEl.style.pointerEvents = 'none';
+  setTimeout(() => { if (!pu) { puEl.hidden = true; puEl.className = ''; } }, 300);
+  if (p.s.preview) { startEvil({ mult: 5, secs: 20 }, p.song, true); return; }
+  if (window.donCatch) window.donCatch(p.s.ticket).then(res => { if (res && res.ok) startEvil(res, p.song, false); }).catch(() => {});
+}
+puEl.addEventListener('pointerdown', catchPowerup);
+puEl.addEventListener('click', e => { if (e.detail === 0) catchPowerup(e); });
+function startEvil(res, song, preview) {
+  if (partying) endParty();
+  evilOn = true; evilMult = res.mult || 5; evilPreview = preview;
+  evilEnd = performance.now() + (res.secs || 20) * 1000;
+  window.donBoostMult = evilMult;
+  clearTimeout(timer); pic.src = 'don-evil.png';
+  evilSong = playUrl(song);
+  const tick = () => {
+    const left = Math.ceil((evilEnd - performance.now()) / 1000);
+    if (left <= 0) return endEvil();
+    evilTimer.textContent = `😎 Evil Don x${evilMult} · ${left}s`;
+    evilTimer.hidden = false;
+  };
+  tick(); clearInterval(evilTick); evilTick = setInterval(tick, 200);
+}
+function endEvil() {
+  evilOn = false; clearInterval(evilTick);
+  evilTimer.hidden = true;
+  if (evilSong) { evilSong.stop(700); evilSong = null; }
+  clearTimeout(timer); pic.src = 'don.png';
+}
+window.donSpawn = spawnPowerup;
+if (/[?&]evil\b/.test(location.search)) {
+  let shown = false;
+  window.donPreviewEvil = () => { if (shown) return; shown = true; setTimeout(() => spawnPowerup({ kind: 'evil-glasses', float_secs: 9, preview: true }), 2500); };
+}
+
 function playSound() {
   try {
     if (ctx && ctx.state === 'suspended') ctx.resume();
@@ -209,13 +344,15 @@ function hit(cx, cy) {
   if (rareOn) return; // Rare Don can't be skipped: taps during the clip do nothing
   if (window.donNeedsName && window.donNeedsName()) return; // name first
   if (partying) endParty();
-  const lucky = Math.random() < RARE_ODDS;
-  const party = !lucky && (count + 1) % CHEER_EVERY === 0;
+  // Evil Don: each tap is worth more, and no Rare Don or celebration gets in the way
+  const mult = evilOn ? evilMult : 1;
+  const lucky = !evilOn && Math.random() < RARE_ODDS;
+  const party = !lucky && !evilOn && (count + 1) % CHEER_EVERY === 0;
   if (!party && !lucky) playSound();
   don.classList.remove('squish'); void don.offsetWidth; don.classList.add('squish');
   const r = don.getBoundingClientRect();
   const p = document.createElement('div');
-  p.className = lucky ? 'pop big' : 'pop'; p.textContent = lucky ? 'Rare Don!' : '+1';
+  p.className = lucky ? 'pop big' : evilOn ? 'pop evil' : 'pop'; p.textContent = lucky ? 'Rare Don!' : '+' + mult;
   p.style.left = ((cx || r.left + r.width / 2) - (lucky ? 60 : 14)) + 'px';
   p.style.top = ((cy || r.top + r.height / 2) - 24) + 'px';
   document.body.appendChild(p);
@@ -223,24 +360,26 @@ function hit(cx, cy) {
 
   n++;
   let url;
-  if (blob) {
-    url = URL.createObjectURL(blob);
+  const gif = evilOn ? evilBlob : blob;
+  if (gif) {
+    url = URL.createObjectURL(gif);
     if (lastUrl) { const old = lastUrl; setTimeout(() => URL.revokeObjectURL(old), 1000); }
     lastUrl = url;
   } else {
-    url = 'don-laugh.gif?r=' + n;
+    url = (evilOn ? 'don-evil.gif?r=' : 'don-laugh.gif?r=') + n;
   }
-  count++;
+  count += mult;
   if (party || lucky) { URL.revokeObjectURL(url); lastUrl = null; if (party) startParty(); else startRare(); }
   else {
     pic.src = url;
     clearTimeout(timer);
-    timer = setTimeout(() => { pic.src = 'don.png'; }, GIF_MS);
+    timer = setTimeout(() => { pic.src = evilOn ? 'don-evil.png' : 'don.png'; }, GIF_MS);
   }
 
   countEl.textContent = count.toLocaleString();
   try { localStorage.setItem('don-counter', String(count)); } catch (e) {}
-  if (window.donOnlineAdd) window.donOnlineAdd();
+  if (window.donOnlineAdd) window.donOnlineAdd(evilOn && !evilPreview);
+  if (window.donPreviewEvil) window.donPreviewEvil();
 }
 }
 </script>

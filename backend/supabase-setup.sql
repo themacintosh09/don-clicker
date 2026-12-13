@@ -4,7 +4,7 @@
 -- It is safe to run again later (for example after an update): it never deletes scores.
 --
 -- Anti-cheat lives here, on the server, so editing the web page can't get around it:
---   * Nobody can read or write the tables directly. The page can only call the three
+--   * Nobody can read or write the tables directly. The page can only call the four
 --     functions at the bottom, and each one checks everything it is given.
 --   * Clicks earn "credit" at most MAX_CPS per second (a fast human). A batch can only
 --     spend the credit that has built up, so a script that claims a million clicks gets
@@ -14,6 +14,11 @@
 --   * Each player can add at most DAY_CAP clicks per day (UTC).
 --   * Each internet address has its own, bigger, speed limit and daily cap, and can only
 --     start a few new players per hour, so making lots of fake players doesn't help.
+--   * Power-ups (evil glasses): only the server decides when one appears, based on how long
+--     you've really been tapping (3 to 6 minutes). Catching one needs the secret ticket the
+--     server handed out, before it runs out. Boosted taps are only paid during the server's own
+--     20 second window, at most MAX_CPS taps per second, and the window's clicks don't count
+--     toward the daily cap. Each internet address can get at most IP_SPAWNS_PER_HR per hour.
 --   * Names: 2 to 16 letters, numbers, spaces and . _ - ' only, no swear words, no repeats.
 
 -- ---------- Tables ----------
@@ -49,11 +54,40 @@ create table if not exists public.don_ips (
   new_players  integer not null default 0
 );
 
+-- Power-up state on each player (added later, so "if not exists" keeps this file safe to rerun)
+alter table public.don_players add column if not exists pu_active    double precision not null default 0; -- seconds of real tapping since the last one appeared
+alter table public.don_players add column if not exists pu_need      double precision not null default (180 + random() * 180);
+alter table public.don_players add column if not exists pu_ticket    uuid;        -- secret for the one on screen now
+alter table public.don_players add column if not exists pu_ticket_kind text;
+alter table public.don_players add column if not exists pu_ticket_exp timestamptz;
+alter table public.don_players add column if not exists pu_kind      text;        -- the power-up that is (or was last) running
+alter table public.don_players add column if not exists pu_mult      integer not null default 1;
+alter table public.don_players add column if not exists pu_start     timestamptz;
+alter table public.don_players add column if not exists pu_end       timestamptz;
+alter table public.don_players add column if not exists pu_taps      integer not null default 0;
+alter table public.don_players add column if not exists bonus_clicks bigint not null default 0;
+alter table public.don_ips add column if not exists pu_hour_start timestamptz not null default now();
+alter table public.don_ips add column if not exists pu_spawns    integer not null default 0;
+
+-- The power-ups that exist. Add a row here to add a new one (the page needs its picture and sounds too).
+--   weight: how often it's picked compared to the others; mult: each tap is worth this many clicks;
+--   secs: how long the boost lasts; float_secs: how long it floats on screen before it's gone.
+create table if not exists public.don_powerups (
+  kind       text primary key,
+  weight     integer not null default 1 check (weight >= 0),
+  mult       integer not null check (mult between 1 and 100),
+  secs       integer not null check (secs between 1 and 120),
+  float_secs integer not null check (float_secs between 2 and 60)
+);
+insert into public.don_powerups (kind, weight, mult, secs, float_secs) values ('evil-glasses', 1, 5, 20, 9)
+  on conflict (kind) do nothing;
+
 -- Lock the tables: row level security on with no policies means the public key can't touch them.
 alter table public.don_players enable row level security;
 alter table public.don_total   enable row level security;
 alter table public.don_ips     enable row level security;
-revoke all on public.don_players, public.don_total, public.don_ips from public, anon, authenticated;
+alter table public.don_powerups enable row level security;
+revoke all on public.don_players, public.don_total, public.don_ips, public.don_powerups from public, anon, authenticated;
 
 -- ---------- Helpers ----------
 create or replace function public.don_client_ip() returns text
@@ -114,7 +148,10 @@ end $$;
 -- ---------- What the web page can call ----------
 
 -- Send a batch of clicks. Returns how many were accepted, the player's score and the global total.
-create or replace function public.don_submit(p_id uuid, p_seq bigint, p_clicks integer)
+-- p_boost is how many of the taps happened during a power-up (the page counts them separately).
+-- When the player has tapped long enough, the answer also carries a power-up to show ("spawn").
+drop function if exists public.don_submit(uuid, bigint, integer);
+create or replace function public.don_submit(p_id uuid, p_seq bigint, p_clicks integer, p_boost integer default 0)
 returns json
 language plpgsql security definer set search_path = public as $$
 declare
@@ -128,6 +165,13 @@ declare
   IP_CPS        constant double precision := 150;    -- per internet address (schools share one)
   IP_DAY_CAP    constant bigint := 400000;
   IP_NEW_PER_HR constant integer := 20;              -- new players per address per hour
+  PU_MIN_SECS   constant double precision := 180;    -- power-ups appear after 3 to 6 minutes of tapping
+  PU_MAX_SECS   constant double precision := 360;
+  PU_SECS_PER_TAP constant double precision := 2;    -- each tap counts as at most 2 seconds of "tapping"
+  PU_LATE_SECS  constant double precision := 120;    -- boosted taps may arrive this late (batches, bad signal)
+  PU_SLACK_TAPS constant integer := 10;              -- small allowance for clock differences
+  PU_GRACE_SECS constant double precision := 20;     -- extra time to catch one (slow phones, Rare Don playing)
+  IP_SPAWNS_PER_HR constant integer := 40;           -- power-ups per address per hour
   -- -----------------------------------------------
   v_now timestamptz := clock_timestamp();
   v_today date := (v_now at time zone 'utc')::date;
@@ -138,13 +182,21 @@ declare
   v_gap double precision;
   v_take integer;
   v_total bigint;
+  v_clicks integer;
+  v_boost integer := 0;
+  v_room double precision;
+  v_bonus bigint := 0;
+  v_spawn json := null;
+  k public.don_powerups%rowtype;
 begin
-  if p_id is null or p_seq is null or p_clicks is null then
+  if p_id is null or p_seq is null or p_clicks is null or p_boost is null then
     return json_build_object('ok', false, 'reason', 'bad_request');
   end if;
-  if p_clicks < 1 or p_clicks > MAX_BATCH or p_seq < 1 or p_seq > 1000000000000 then
+  if p_clicks < 0 or p_clicks > MAX_BATCH or p_boost < 0 or p_boost > MAX_BATCH or p_clicks + p_boost < 1
+     or p_seq < 1 or p_seq > 1000000000000 then
     return json_build_object('ok', false, 'reason', 'bad_request');
   end if;
+  v_clicks := p_clicks;
 
   -- the address's own budget
   insert into public.don_ips (ip, credit, last_at) values (v_ip, IP_CPS * START_SECS, v_now)
@@ -188,21 +240,87 @@ begin
   if p.day <> v_today then p.day := v_today; p.day_clicks := 0; end if;
   p.credit := least(MAX_CPS * BUCKET_SECS, p.credit + MAX_CPS * greatest(0, v_gap));
 
-  v_take := least(p_clicks::double precision, floor(p.credit), floor(a.credit),
+  -- boosted taps: only inside the server's own power-up window, at most MAX_CPS per second of it.
+  -- They still use up tap speed credit, but not the daily caps.
+  if p_boost > 0 then
+    if p.pu_start is not null and v_now <= p.pu_end + make_interval(secs => PU_LATE_SECS) then
+      v_room := MAX_CPS * greatest(0, extract(epoch from least(v_now, p.pu_end) - p.pu_start)) + PU_SLACK_TAPS - p.pu_taps;
+      v_boost := greatest(0, least(p_boost::double precision, floor(v_room), floor(p.credit), floor(a.credit)))::integer;
+    end if;
+    -- boosted taps that don't fit are treated as ordinary taps
+    v_clicks := least(MAX_BATCH, v_clicks + (p_boost - v_boost));
+    p.credit := p.credit - v_boost; a.credit := a.credit - v_boost;
+    v_bonus := v_boost::bigint * p.pu_mult;
+  end if;
+
+  v_take := least(v_clicks::double precision, floor(p.credit), floor(a.credit),
                   DAY_CAP - p.day_clicks, IP_DAY_CAP - a.day_clicks)::integer;
   v_take := greatest(v_take, 0);
 
+  -- power-ups: count real tapping time; when enough has built up, hand out a secret ticket
+  if a.pu_hour_start is null or v_now - a.pu_hour_start > interval '1 hour' then a.pu_hour_start := v_now; a.pu_spawns := 0; end if;
+  if v_take + v_boost > 0 and (p.pu_end is null or v_now > p.pu_end) then
+    p.pu_active := p.pu_active + least(greatest(0, v_gap), (v_take + v_boost) * PU_SECS_PER_TAP, 10);
+    if p.pu_active >= p.pu_need and (p.pu_ticket is null or v_now > p.pu_ticket_exp)
+       and a.pu_spawns < IP_SPAWNS_PER_HR then
+      select * into k from public.don_powerups where weight > 0
+        order by -ln(1 - random()) / weight limit 1;   -- weighted random pick
+      if found then
+        p.pu_ticket := gen_random_uuid(); p.pu_ticket_kind := k.kind;
+        p.pu_ticket_exp := v_now + make_interval(secs => k.float_secs + PU_GRACE_SECS);
+        p.pu_active := 0; p.pu_need := PU_MIN_SECS + random() * (PU_MAX_SECS - PU_MIN_SECS);
+        a.pu_spawns := a.pu_spawns + 1;
+        v_spawn := json_build_object('ticket', p.pu_ticket, 'kind', k.kind, 'float_secs', k.float_secs);
+      end if;
+    end if;
+  end if;
+
   update public.don_players set
-      clicks = clicks + v_take, credit = p.credit - v_take, last_seq = p_seq, last_at = v_now,
-      day = p.day, day_clicks = p.day_clicks + v_take
+      clicks = clicks + v_take + v_bonus, credit = p.credit - v_take, last_seq = p_seq, last_at = v_now,
+      day = p.day, day_clicks = p.day_clicks + v_take,
+      pu_taps = pu_taps + v_boost, bonus_clicks = bonus_clicks + v_bonus,
+      pu_active = p.pu_active, pu_need = p.pu_need,
+      pu_ticket = p.pu_ticket, pu_ticket_kind = p.pu_ticket_kind, pu_ticket_exp = p.pu_ticket_exp
     where id = p_id;
   update public.don_ips set
       credit = a.credit - v_take, last_at = a.last_at, hour_start = a.hour_start,
-      new_players = a.new_players, day = a.day, day_clicks = a.day_clicks + v_take
+      new_players = a.new_players, day = a.day, day_clicks = a.day_clicks + v_take,
+      pu_hour_start = a.pu_hour_start, pu_spawns = a.pu_spawns
     where ip = v_ip;
-  update public.don_total set total = total + v_take where id = 1 returning total into v_total;
+  update public.don_total set total = total + v_take + v_bonus where id = 1 returning total into v_total;
 
-  return json_build_object('ok', true, 'accepted', v_take, 'clicks', p.clicks + v_take, 'total', v_total);
+  return json_build_object('ok', true, 'accepted', v_take, 'boost', v_boost, 'bonus', v_bonus,
+    'clicks', p.clicks + v_take + v_bonus, 'total', v_total, 'spawn', v_spawn);
+end $$;
+
+-- Catch a power-up. Needs the secret ticket from don_submit, before it runs out.
+-- Starts the boost window on the server; the boosted taps are paid by don_submit.
+create or replace function public.don_catch(p_id uuid, p_ticket uuid)
+returns json
+language plpgsql security definer set search_path = public as $$
+declare
+  v_now timestamptz := clock_timestamp();
+  p public.don_players%rowtype;
+  k public.don_powerups%rowtype;
+begin
+  if p_id is null or p_ticket is null then return json_build_object('ok', false, 'reason', 'bad_request'); end if;
+  select * into p from public.don_players where id = p_id for update;
+  if not found or p.pu_ticket is null or p.pu_ticket <> p_ticket then
+    return json_build_object('ok', false, 'reason', 'no_powerup');
+  end if;
+  if v_now > p.pu_ticket_exp then
+    update public.don_players set pu_ticket = null where id = p_id;
+    return json_build_object('ok', false, 'reason', 'too_late');
+  end if;
+  select * into k from public.don_powerups where kind = p.pu_ticket_kind;
+  if not found then
+    update public.don_players set pu_ticket = null where id = p_id;
+    return json_build_object('ok', false, 'reason', 'no_powerup');
+  end if;
+  update public.don_players set pu_ticket = null, pu_kind = k.kind, pu_mult = k.mult,
+      pu_start = v_now, pu_end = v_now + make_interval(secs => k.secs), pu_taps = 0
+    where id = p_id;
+  return json_build_object('ok', true, 'kind', k.kind, 'mult', k.mult, 'secs', k.secs);
 end $$;
 
 -- Pick or change your leaderboard name.
@@ -249,12 +367,14 @@ language sql stable security definer set search_path = public as $$
   );
 $$;
 
--- Only these three functions are open to the public key.
-revoke all on function public.don_submit(uuid, bigint, integer) from public;
+-- Only these four functions are open to the public key.
+revoke all on function public.don_submit(uuid, bigint, integer, integer) from public;
+revoke all on function public.don_catch(uuid, uuid) from public;
 revoke all on function public.don_set_name(uuid, text) from public;
 revoke all on function public.don_board(uuid) from public;
 revoke all on function public.don_client_ip() from public, anon, authenticated;
 revoke all on function public.don_name_problem(text) from public, anon, authenticated;
-grant execute on function public.don_submit(uuid, bigint, integer) to anon, authenticated;
+grant execute on function public.don_submit(uuid, bigint, integer, integer) to anon, authenticated;
+grant execute on function public.don_catch(uuid, uuid) to anon, authenticated;
 grant execute on function public.don_set_name(uuid, text) to anon, authenticated;
 grant execute on function public.don_board(uuid) to anon, authenticated;
