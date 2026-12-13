@@ -17,7 +17,7 @@
 --   * Power-ups (evil glasses): only the server decides when one appears, based on how long
 --     you've really been tapping (3 to 6 minutes). Catching one needs the secret ticket the
 --     server handed out, before it runs out. Boosted taps are only paid during the server's own
---     20 second window, at most MAX_CPS taps per second, and the window's clicks don't count
+--     15 second window, at most MAX_CPS taps per second, and the window's clicks don't count
 --     toward the daily cap. Each internet address can get at most IP_SPAWNS_PER_HR per hour.
 --   * Names: 2 to 16 letters, numbers, spaces and . _ - ' only, no swear words, no repeats.
 
@@ -79,8 +79,9 @@ create table if not exists public.don_powerups (
   secs       integer not null check (secs between 1 and 120),
   float_secs integer not null check (float_secs between 2 and 60)
 );
-insert into public.don_powerups (kind, weight, mult, secs, float_secs) values ('evil-glasses', 1, 5, 20, 9)
-  on conflict (kind) do nothing;
+-- Running this file again resets these rows to the values here.
+insert into public.don_powerups (kind, weight, mult, secs, float_secs) values ('evil-glasses', 1, 5, 15, 9)
+  on conflict (kind) do update set weight = excluded.weight, mult = excluded.mult, secs = excluded.secs, float_secs = excluded.float_secs;
 
 -- Lock the tables: row level security on with no policies means the public key can't touch them.
 alter table public.don_players enable row level security;
