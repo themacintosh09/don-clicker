@@ -17,12 +17,14 @@ body{min-height:100vh;display:flex;flex-direction:column;align-items:center;just
 .pop{position:fixed;pointer-events:none;font:700 26px system-ui,-apple-system,sans-serif;color:#000;animation:up .8s ease-out forwards}
 @keyframes up{to{transform:translateY(-80px);opacity:0}}
 @media(prefers-reduced-motion:reduce){#don.squish img{animation:none}.pop{display:none}}
+#don video{display:block;width:100%;aspect-ratio:16/9;object-fit:contain;pointer-events:none}
+#don.party img,#don:not(.party) video{display:none}
 #don img{display:block;width:100%;aspect-ratio:486/418;object-fit:contain;user-select:none;-webkit-user-drag:none}
 </style>
 </head>
 <body>
 <div id="counter" aria-live="polite">Don Counter: <span id="count">0</span></div>
-<button id="don" aria-label="Click Don"><img id="pic" src="don.png" alt="Don" draggable="false"></button>
+<button id="don" aria-label="Click Don"><img id="pic" src="don.png" alt="Don" draggable="false"><video id="cheer" src="don-cheer.mp4" muted loop playsinline preload="auto" aria-label="Don cheering"></video></button>
 <img src="don-laugh.gif" alt="" hidden>
 <script>
 {
@@ -40,6 +42,49 @@ let ctx = null, buf = null, src = null;
 const fallback = new Audio('don-laugh-now.mp3'); fallback.preload = 'auto';
 try { ctx = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) {}
 fetch('don-laugh-now.mp3').then(r => r.arrayBuffer()).then(a => ctx && ctx.decodeAudioData(a)).then(b => { if (b) buf = b; }).catch(() => {});
+// Celebration every 500 clicks: cheering clip, applause starts 3s in
+const CHEER_EVERY = 500, APPLAUSE_AT = 3;
+const cheer = document.getElementById('cheer');
+let applauseBuf = null, applauseSrc = null, partying = false, applauseDue = false, watch = null;
+const applauseEl = new Audio('applause.mp3'); applauseEl.preload = 'auto';
+fetch('applause.mp3').then(r => r.arrayBuffer()).then(a => ctx && ctx.decodeAudioData(a)).then(b => { if (b) applauseBuf = b; }).catch(() => {});
+function startApplause() {
+  try {
+    if (ctx && applauseBuf) {
+      if (ctx.state === 'suspended') ctx.resume();
+      applauseSrc = ctx.createBufferSource(); applauseSrc.buffer = applauseBuf; applauseSrc.connect(ctx.destination); applauseSrc.start();
+      return;
+    }
+  } catch (e) {}
+  try { applauseEl.currentTime = 0; const p = applauseEl.play(); if (p) p.catch(() => {}); } catch (e) {}
+}
+function stopApplause() {
+  if (applauseSrc) { try { applauseSrc.stop(); } catch (e) {} applauseSrc = null; }
+  try { applauseEl.pause(); applauseEl.currentTime = 0; } catch (e) {}
+}
+function startParty() {
+  partying = true; applauseDue = true;
+  clearTimeout(timer); pic.src = 'don.png';
+  don.classList.add('party');
+  try { cheer.currentTime = 0; const p = cheer.play(); if (p) p.catch(() => {}); } catch (e) {}
+  const t0 = performance.now();
+  const tick = () => {
+    if (!partying) return;
+    // follow the clip's own clock; fall back to wall time if it never starts
+    const t = cheer.currentTime > 0 && !cheer.paused ? cheer.currentTime : (performance.now() - t0) / 1000;
+    if (applauseDue && t >= APPLAUSE_AT) { applauseDue = false; startApplause(); }
+    if (applauseDue) watch = requestAnimationFrame(tick);
+  };
+  watch = requestAnimationFrame(tick);
+}
+function endParty() {
+  partying = false; applauseDue = false;
+  cancelAnimationFrame(watch);
+  stopApplause();
+  try { cheer.pause(); } catch (e) {}
+  don.classList.remove('party');
+}
+
 function playSound() {
   try {
     if (ctx && ctx.state === 'suspended') ctx.resume();
@@ -55,7 +100,9 @@ function playSound() {
 
 const don = document.getElementById('don');
 don.addEventListener('click', e => {
-  playSound();
+  if (partying) endParty();
+  const party = (count + 1) % CHEER_EVERY === 0;
+  if (!party) playSound();
   don.classList.remove('squish'); void don.offsetWidth; don.classList.add('squish');
   const r = don.getBoundingClientRect();
   const p = document.createElement('div');
@@ -74,11 +121,14 @@ don.addEventListener('click', e => {
   } else {
     url = 'don-laugh.gif?r=' + n;
   }
-  pic.src = url;
-  clearTimeout(timer);
-  timer = setTimeout(() => { pic.src = 'don.png'; }, GIF_MS);
-
   count++;
+  if (party) { URL.revokeObjectURL(url); lastUrl = null; startParty(); }
+  else {
+    pic.src = url;
+    clearTimeout(timer);
+    timer = setTimeout(() => { pic.src = 'don.png'; }, GIF_MS);
+  }
+
   countEl.textContent = count.toLocaleString();
   try { localStorage.setItem('don-counter', String(count)); } catch (e) {}
 });
