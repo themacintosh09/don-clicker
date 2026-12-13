@@ -35,8 +35,10 @@ body{min-height:100vh;min-height:100svh;display:flex;flex-direction:column;align
 .pop{position:fixed;pointer-events:none;font:700 26px system-ui,-apple-system,sans-serif;color:#000;animation:up .8s ease-out forwards}
 @keyframes up{to{transform:translateY(-80px);opacity:0}}
 @media(prefers-reduced-motion:reduce){#don.squish img{animation:none}.pop{display:none}}
-#don video{display:block;width:100%;aspect-ratio:16/9;object-fit:contain}
-#don.party img,#don:not(.party) video{display:none}
+#don video{display:none;width:100%;aspect-ratio:16/9;object-fit:contain}
+#don.party #cheer,#don.rare #rare{display:block}
+#don.party img,#don.rare img{display:none}
+.pop.big{font-size:30px;white-space:nowrap}
 #don img{display:block;width:100%;aspect-ratio:486/418;object-fit:contain;user-select:none;-webkit-user-drag:none}
 #global{font-size:.62em;font-weight:500;color:#555;margin-top:6px}
 #global[hidden],#lb[hidden]{display:none}
@@ -59,6 +61,13 @@ body{min-height:100vh;min-height:100svh;display:flex;flex-direction:column;align
 #lb li .c{font-variant-numeric:tabular-nums}
 #lb li.me{font-weight:700}
 #lb li.empty{color:#777}
+#gate{position:fixed;inset:0;z-index:10;background:#fff;display:flex;align-items:center;justify-content:center;padding:20px}
+#gate[hidden]{display:none}
+#gate form{display:flex;flex-direction:column;gap:12px;width:min(320px,100%)}
+#gate h1{font-size:1em;margin:0}
+#gate input{font:500 18px system-ui,-apple-system,sans-serif;padding:12px 14px;border:1px solid #ccc;border-radius:10px;text-align:center;-webkit-user-select:text;user-select:text}
+#gate button{font:600 18px system-ui,-apple-system,sans-serif;padding:12px;border:0;border-radius:10px;background:#000;color:#fff;cursor:pointer}
+#gate-msg{min-height:1.3em;font-size:14px;font-weight:500;color:#b00}
 </style>
 </head>
 <body>
@@ -70,7 +79,10 @@ body{min-height:100vh;min-height:100svh;display:flex;flex-direction:column;align
 <p id="lb-me"></p>
 <ol id="lb-list"></ol>
 </div></details>
-<button id="don" aria-label="Click Don"><img id="pic" src="don.png" alt="Don" draggable="false"><video id="cheer" src="don-cheer.mp4" muted loop playsinline preload="auto" aria-label="Don cheering"></video></button>
+<button id="don" aria-label="Click Don"><img id="pic" src="don.png" alt="Don" draggable="false"><video id="cheer" src="don-cheer.mp4" muted loop playsinline preload="auto" aria-label="Don cheering"></video><video id="rare" src="rare-don.mp4" muted playsinline preload="auto" aria-label="Rare Don at the prom"></video></button>
+<div id="gate" hidden><form id="gate-form" autocomplete="off"><h1>Enter your name</h1>
+<input id="gate-name" maxlength="16" placeholder="Your name" aria-label="Your name" enterkeyhint="go">
+<button type="submit">Start clicking</button><div id="gate-msg" aria-live="polite"></div></form></div>
 <img src="don-laugh.gif" alt="" hidden>
 <script>
 {
@@ -131,6 +143,40 @@ function endParty() {
   don.classList.remove('party');
 }
 
+// Rare Don: every tap has the same flat 1 in 1000 chance (no pity, no streaks) to play a surprise prom clip.
+// It wins over the 100-click celebration if both land on the same tap.
+// Add ?rare to the address to make every tap a Rare Don (for testing).
+const RARE_ODDS = /[?&]rare\b/.test(location.search) ? 1 : 1 / 1000;
+const rare = document.getElementById('rare');
+let rareBuf = null, rareSrc = null, rareOn = false, rareTimer = null;
+const rareEl = new Audio('rare-don.mp3'); rareEl.preload = 'auto';
+fetch('rare-don.mp3').then(r => r.arrayBuffer()).then(a => ctx && ctx.decodeAudioData(a)).then(b => { if (b) rareBuf = b; }).catch(() => {});
+function startRare() {
+  rareOn = true;
+  clearTimeout(timer); pic.src = 'don.png';
+  don.classList.add('rare');
+  try { rare.currentTime = 0; const p = rare.play(); if (p) p.catch(() => {}); } catch (e) {}
+  let ok = false;
+  try {
+    if (ctx && rareBuf) {
+      if (ctx.state === 'suspended') ctx.resume();
+      rareSrc = ctx.createBufferSource(); rareSrc.buffer = rareBuf; rareSrc.connect(ctx.destination); rareSrc.start(); ok = true;
+    }
+  } catch (e) {}
+  if (!ok) { try { rareEl.currentTime = 0; const p = rareEl.play(); if (p) p.catch(() => {}); } catch (e) {} }
+  // back to Don when the clip ends (timer too, in case the video never fires 'ended')
+  clearTimeout(rareTimer); rareTimer = setTimeout(endRare, 7000);
+}
+function endRare() {
+  if (!rareOn) return;
+  rareOn = false; clearTimeout(rareTimer);
+  if (rareSrc) { try { rareSrc.stop(); } catch (e) {} rareSrc = null; }
+  try { rareEl.pause(); rareEl.currentTime = 0; } catch (e) {}
+  try { rare.pause(); } catch (e) {}
+  don.classList.remove('rare');
+}
+rare.addEventListener('ended', endRare);
+
 function playSound() {
   try {
     if (ctx && ctx.state === 'suspended') ctx.resume();
@@ -155,7 +201,7 @@ function unlockAudio() {
     if (ctx) { if (ctx.state === 'suspended') ctx.resume(); const s = ctx.createBufferSource(); s.buffer = ctx.createBuffer(1, 1, 22050); s.connect(ctx.destination); s.start(0); }
   } catch (e) {}
   // prime the fallback players so they can start later without a tap
-  [applauseEl].forEach(a => { try { a.muted = true; const p = a.play(); if (p) p.then(() => { a.pause(); a.currentTime = 0; a.muted = false; }).catch(() => { a.muted = false; }); } catch (e) {} });
+  [applauseEl, rareEl].forEach(a => { try { a.muted = true; const p = a.play(); if (p) p.then(() => { a.pause(); a.currentTime = 0; a.muted = false; }).catch(() => { a.muted = false; }); } catch (e) {} });
 }
 ['pointerdown', 'touchstart', 'keydown'].forEach(t => document.addEventListener(t, unlockAudio, { once: true, passive: true }));
 // Count every finger: each touch point fires its own pointerdown, even while another finger is still down.
@@ -166,14 +212,17 @@ don.addEventListener('pointerdown', e => {
 });
 don.addEventListener('click', e => { if (e.detail === 0) hit(0, 0); });
 function hit(cx, cy) {
+  if (rareOn) return; // Rare Don can't be skipped: taps during the clip do nothing
+  if (window.donNeedsName && window.donNeedsName()) return; // name first
   if (partying) endParty();
-  const party = (count + 1) % CHEER_EVERY === 0;
-  if (!party) playSound();
+  const lucky = Math.random() < RARE_ODDS;
+  const party = !lucky && (count + 1) % CHEER_EVERY === 0;
+  if (!party && !lucky) playSound();
   don.classList.remove('squish'); void don.offsetWidth; don.classList.add('squish');
   const r = don.getBoundingClientRect();
   const p = document.createElement('div');
-  p.className = 'pop'; p.textContent = '+1';
-  p.style.left = ((cx || r.left + r.width / 2) - 14) + 'px';
+  p.className = lucky ? 'pop big' : 'pop'; p.textContent = lucky ? 'Rare Don!' : '+1';
+  p.style.left = ((cx || r.left + r.width / 2) - (lucky ? 60 : 14)) + 'px';
   p.style.top = ((cy || r.top + r.height / 2) - 24) + 'px';
   document.body.appendChild(p);
   setTimeout(() => p.remove(), 800);
@@ -188,7 +237,7 @@ function hit(cx, cy) {
     url = 'don-laugh.gif?r=' + n;
   }
   count++;
-  if (party) { URL.revokeObjectURL(url); lastUrl = null; startParty(); }
+  if (party || lucky) { URL.revokeObjectURL(url); lastUrl = null; if (party) startParty(); else startRare(); }
   else {
     pic.src = url;
     clearTimeout(timer);

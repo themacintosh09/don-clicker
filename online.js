@@ -25,6 +25,7 @@
   let pending = store.get('don-pending', 0);
   let inflight = store.get('don-inflight', null); // {seq, n}: a batch that may not have arrived yet
   let serverTotal = null, myClicks = null, myName = store.get('don-name', ''), sending = false, nextTry = 0;
+  let wantName = store.get('don-name-want', ''); // picked on the name screen, not yet saved on the server
 
   function rpc(fn, args, keepalive) {
     return fetch(SUPABASE_URL.replace(/\/$/, '') + '/rest/v1/rpc/' + fn, {
@@ -45,7 +46,51 @@
 
   window.donOnlineAdd = () => {
     pending++; store.set('don-pending', pending); showTotal();
+    if (wantName && !inflight) { nextTry = 0; send(); } // first tap: create the player now so the name can be saved
   };
+
+  // ---------- name screen: everyone picks a name before they can tap ----------
+  const gate = $('gate'), gateForm = $('gate-form'), gateInput = $('gate-name'), gateMsg = $('gate-msg');
+  window.donNeedsName = () => !myName && !wantName;
+  function openGate(text) {
+    gateMsg.textContent = text || '';
+    gateInput.value = wantName || '';
+    gate.hidden = false;
+    setTimeout(() => { try { gateInput.focus(); } catch (e) {} }, 50);
+  }
+  function checkName(raw) {
+    const name = raw.replace(/\s+/g, ' ').trim();
+    if (name.length < 2 || name.length > 16) return [null, 'Use 2 to 16 characters.'];
+    if (!/^[A-Za-z0-9 ._'-]+$/.test(name) || !/[A-Za-z0-9]/.test(name)) return [null, 'Use letters, numbers and spaces only.'];
+    return [name, null];
+  }
+  let claiming = false;
+  // Save the picked name on the server. A brand-new player only exists there after their first batch of taps,
+  // so until then this waits and is tried again after the next batch.
+  function claimName() {
+    if (claiming || !wantName) return Promise.resolve();
+    claiming = true;
+    return rpc('don_set_name', { p_id: pid, p_name: wantName }).then(res => {
+      if (res.ok) {
+        myName = res.name; wantName = ''; store.set('don-name', myName); store.set('don-name-want', '');
+        input.value = myName;
+      } else if (!/^Tap Don|^Wait a few/.test(res.reason)) {
+        // taken or not allowed: lock Don and ask again
+        wantName = ''; store.set('don-name-want', '');
+        openGate(res.reason + '. Pick another name.');
+      }
+    }).catch(() => {}).finally(() => { claiming = false; });
+  }
+  gateForm.addEventListener('submit', e => {
+    e.preventDefault();
+    const [name, problem] = checkName(gateInput.value);
+    if (!name) { gateMsg.textContent = problem; return; }
+    wantName = name; store.set('don-name-want', name);
+    gate.hidden = true; gateInput.blur();
+    nextTry = 0;
+    send().then(claimName); // returning players without a name already exist on the server: saved right away
+  });
+  if (!myName && !wantName) openGate();
 
   function send(keepalive) {
     if (sending || Date.now() < nextTry) return Promise.resolve();
@@ -60,7 +105,7 @@
     return rpc('don_submit', { p_id: pid, p_seq: batch.seq, p_clicks: batch.n }, keepalive).then(res => {
       if (res.ok || res.reason === 'replay' || res.reason === 'bad_request' || res.reason === 'too_many_players') {
         inflight = null; store.set('don-inflight', null);
-        if (res.ok) { serverTotal = res.total; myClicks = res.clicks; }
+        if (res.ok) { serverTotal = res.total; myClicks = res.clicks; if (wantName) claimName(); }
       } else if (res.reason === 'too_fast') {
         nextTry = Date.now() + 1000 * (res.retry_in || 2);
       }
@@ -71,7 +116,7 @@
   // ---------- leaderboard ----------
   const lb = $('lb'), list = $('lb-list'), me = $('lb-me'), form = $('lb-form'), input = $('lb-name'), msg = $('lb-msg');
   lb.hidden = false;
-  input.value = myName;
+  input.value = myName || wantName;
 
   function loadBoard() {
     return rpc('don_board', { p_id: pid }).then(res => {
@@ -100,13 +145,12 @@
 
   form.addEventListener('submit', e => {
     e.preventDefault();
-    const name = input.value.replace(/\s+/g, ' ').trim();
-    if (name.length < 2 || name.length > 16) { msg.textContent = 'Use 2 to 16 characters.'; return; }
-    if (!/^[A-Za-z0-9 ._'-]+$/.test(name)) { msg.textContent = 'Use letters, numbers and spaces only.'; return; }
+    const [name, problem] = checkName(input.value);
+    if (!name) { msg.textContent = problem; return; }
     msg.textContent = 'Saving…';
     nextTry = 0;
     send().then(() => rpc('don_set_name', { p_id: pid, p_name: name })).then(res => {
-      if (res.ok) { myName = res.name; store.set('don-name', myName); input.value = myName; msg.textContent = 'Saved!'; loadBoard(); }
+      if (res.ok) { myName = res.name; wantName = ''; store.set('don-name', myName); store.set('don-name-want', ''); input.value = myName; msg.textContent = 'Saved!'; loadBoard(); }
       else msg.textContent = res.reason;
     }).catch(() => { msg.textContent = "Couldn't save. Check your connection."; });
   });
