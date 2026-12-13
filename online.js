@@ -73,7 +73,6 @@
     return rpc('don_set_name', { p_id: pid, p_name: wantName }).then(res => {
       if (res.ok) {
         myName = res.name; wantName = ''; store.set('don-name', myName); store.set('don-name-want', '');
-        input.value = myName;
       } else if (!/^Tap Don|^Wait a few/.test(res.reason)) {
         // taken or not allowed: lock Don and ask again
         wantName = ''; store.set('don-name-want', '');
@@ -114,9 +113,8 @@
   }
 
   // ---------- leaderboard ----------
-  const lb = $('lb'), list = $('lb-list'), me = $('lb-me'), form = $('lb-form'), input = $('lb-name'), msg = $('lb-msg');
+  const lb = $('lb'), list = $('lb-list'), me = $('lb-me');
   lb.hidden = false;
-  input.value = myName || wantName;
 
   function loadBoard() {
     return rpc('don_board', { p_id: pid }).then(res => {
@@ -134,7 +132,7 @@
       if (res.me && res.me.name) {
         me.textContent = 'You: #' + res.me.rank + ' with ' + Number(res.me.clicks).toLocaleString();
       } else {
-        me.textContent = 'Type your name to get on the board.';
+        me.textContent = 'Tap Don to get on the board.';
       }
     }).catch(() => { if (lb.open) me.textContent = "Couldn't load the leaderboard. Try again soon."; });
   }
@@ -142,18 +140,6 @@
   lb.addEventListener('toggle', () => { if (lb.open) send().then(loadBoard); });
   // close the dropdown when tapping anywhere else
   document.addEventListener('pointerdown', e => { if (lb.open && !lb.contains(e.target)) lb.open = false; });
-
-  form.addEventListener('submit', e => {
-    e.preventDefault();
-    const [name, problem] = checkName(input.value);
-    if (!name) { msg.textContent = problem; return; }
-    msg.textContent = 'Saving…';
-    nextTry = 0;
-    send().then(() => rpc('don_set_name', { p_id: pid, p_name: name })).then(res => {
-      if (res.ok) { myName = res.name; wantName = ''; store.set('don-name', myName); store.set('don-name-want', ''); input.value = myName; msg.textContent = 'Saved!'; loadBoard(); }
-      else msg.textContent = res.reason;
-    }).catch(() => { msg.textContent = "Couldn't save. Check your connection."; });
-  });
 
   // ---------- timers ----------
   setInterval(() => { if (!document.hidden) send(); }, SEND_EVERY_MS);
