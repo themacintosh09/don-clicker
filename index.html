@@ -66,6 +66,39 @@ body{min-height:100vh;min-height:100svh;display:flex;flex-direction:column;align
 #evil-timer{font-size:.75em;font-weight:700;color:#b00000;margin-top:6px;font-variant-numeric:tabular-nums}
 #evil-timer[hidden]{display:none}
 .pop.evil{color:#b00000}
+#don{transition:none}
+#don.frozen img,#don.grey img{filter:grayscale(1);opacity:.55;transition:filter .2s,opacity .2s}
+#don.frozen,#don.grey{cursor:default}
+#arena{position:fixed;inset:0;pointer-events:none;z-index:6;overflow:hidden}
+.gob{position:absolute;left:0;top:0;width:clamp(53px,14.3vw,79px);padding:0;border:0;background:none;cursor:pointer;pointer-events:auto;touch-action:none;will-change:transform;-webkit-tap-highlight-color:transparent}
+.gob img{width:100%;display:block;pointer-events:none;-webkit-user-drag:none;filter:drop-shadow(0 2px 2px rgba(0,0,0,.25))}
+.gob.dead{pointer-events:none}
+.gob.dead img{animation:poof .25s ease-out forwards}
+@keyframes poof{to{transform:scale(1.8);opacity:0}}
+#fuse{position:fixed;left:0;top:0;height:5px;width:100%;background:#000;transform-origin:left;z-index:7;pointer-events:none}
+#meter{position:fixed;height:4px;background:#eee;z-index:4;pointer-events:none}
+#meter i{display:block;height:100%;width:0;background:#000}
+#missed{position:fixed;font:600 15px system-ui,-apple-system,sans-serif;color:#777;opacity:0;transition:opacity .4s;pointer-events:none;z-index:4}
+#missed.on{opacity:1}
+#fuse[hidden],#meter[hidden],#missed[hidden],#choice[hidden],#coin-spin[hidden],#pot[hidden]{display:none}
+#counter{position:relative}
+#pot{position:absolute;left:0;right:0;bottom:100%;margin-bottom:8px;font-size:1.1em;font-weight:800;font-variant-numeric:tabular-nums;white-space:nowrap}
+#count.slam{display:inline-block;animation:slam .5s ease-out}
+@keyframes slam{30%{transform:scale(1.5)}}
+#choice{position:fixed;display:flex;gap:10px;justify-content:center;z-index:7}
+#choice button{font:700 17px system-ui,-apple-system,sans-serif;padding:12px 22px;min-height:48px;border:0;border-radius:999px;cursor:pointer;background:#000;color:#fff}
+#choice #flip{background:#d9a93a;color:#000}
+#choice button:focus-visible{outline:3px solid #000;outline-offset:3px}
+#coin-spin{position:fixed;width:min(40vw,170px);transform:translate(-50%,-50%);z-index:7;pointer-events:none}
+#coin-spin.spin{animation:spin .25s linear infinite}
+@keyframes spin{from{transform:translate(-50%,-50%) rotateY(0)}to{transform:translate(-50%,-50%) rotateY(360deg)}}
+#flash{position:fixed;inset:0;background:#fff;opacity:0;pointer-events:none;z-index:8}
+#flash.go{animation:flash .6s ease-out}
+@keyframes flash{from{opacity:1}to{opacity:0}}
+#big{position:fixed;left:0;right:0;top:40%;z-index:9;font:900 clamp(56px,16vw,96px)/1 system-ui,-apple-system,sans-serif;pointer-events:none;opacity:0}
+#big.go{animation:big 1.6s ease-out forwards}
+@keyframes big{0%{opacity:0;transform:scale(.5)}15%{opacity:1;transform:scale(1.1)}30%{transform:scale(1)}75%{opacity:1}100%{opacity:0;transform:translateY(-30px)}}
+@media(prefers-reduced-motion:reduce){#coin-spin.spin,#count.slam{animation:none}}
 #gate{position:fixed;inset:0;z-index:10;background:#fff;display:flex;align-items:center;justify-content:center;padding:20px}
 #gate[hidden]{display:none}
 #gate form{display:flex;flex-direction:column;gap:12px;width:min(320px,100%)}
@@ -76,14 +109,22 @@ body{min-height:100vh;min-height:100svh;display:flex;flex-direction:column;align
 </style>
 </head>
 <body>
-<div id="counter" aria-live="polite"><span class="lbl" id="lbl">Don Counter</span><span class="lbl">: </span><span id="count">0</span><div id="global" hidden>Everyone's Don Counter: <span id="gcount">0</span></div><div id="evil-timer" hidden></div></div>
+<div id="counter" aria-live="polite"><span class="lbl" id="lbl">Don Counter</span><span class="lbl">: </span><span id="count">0</span><div id="global" hidden>Everyone's Don Counter: <span id="gcount">0</span></div><div id="evil-timer" hidden></div><div id="pot" hidden>Pot: 0</div></div>
 <details id="lb" hidden><summary>🏆 Leaderboard</summary><div class="panel">
 <h2>All-time leaderboard</h2>
 <p id="lb-me"></p>
 <ol id="lb-list"></ol>
 </div></details>
 <button id="don" aria-label="Click Don"><img id="pic" src="don.png" alt="Don" draggable="false"><video id="cheer" src="don-cheer.mp4" muted loop playsinline preload="auto" aria-label="Don cheering"></video><video id="rare" src="rare-don.mp4" muted playsinline preload="auto" aria-label="Rare Don at the prom"></video></button>
-<button id="pu" hidden aria-label="Evil glasses! Tap them"><img src="evil-glasses.png" alt="" draggable="false"></button>
+<button id="pu" hidden aria-label="Power-up! Tap it"><img id="pu-img" src="evil-glasses.png" alt="" draggable="false"></button>
+<div id="arena"></div>
+<div id="fuse" hidden></div>
+<div id="meter" hidden><i id="meter-fill"></i></div>
+<div id="missed" hidden>missed</div>
+<div id="choice" hidden><button id="bank" type="button">Bank</button><button id="flip" type="button">Flip</button></div>
+<img id="coin-spin" src="don-coin.png" alt="" hidden>
+<div id="flash"></div>
+<div id="big" aria-live="polite"></div>
 <div id="gate" hidden><form id="gate-form" autocomplete="off"><h1>Enter your name</h1>
 <input id="gate-name" maxlength="16" placeholder="Your name" aria-label="Your name" enterkeyhint="go">
 <button type="submit">Start clicking</button><div id="gate-msg" aria-live="polite"></div></form></div>
@@ -211,22 +252,33 @@ function playUrl(url, opts) {
   } };
 }
 
-// ---------- power-ups (evil glasses) ----------
-// The server decides when one appears and hands out a secret ticket (online.js), checks the catch,
-// and only pays boosted taps inside its own window. This part just shows it.
-// Add ?evil to the address to see one a few seconds after your first tap (preview: taps still count x1 online).
+// ---------- power-ups ----------
+// The server decides when one appears (every 4 minutes of real tapping) and which one, hands out a
+// secret ticket (online.js), checks the catch, and decides what gets paid. This part just shows them.
+// Preview without the server: add ?pu=swarm, ?pu=bomb, ?pu=double or ?pu=evil (or ?evil) to the address,
+// and one floats in a few seconds after your first tap. Preview rewards only go on your own counter.
+const HUM = 'glasses-hum.mp3'; // every item floats with the same twinkle hum
 const POWERUPS = {
-  'evil-glasses': { hum: 'glasses-hum.mp3', got: 'evil-laugh.mp3', songs: ['evil-song-1.mp3', 'evil-song-2.mp3', 'evil-song-3.mp3'] }
+  'evil-glasses':      { img: 'evil-glasses.png', w: 'min(34vw,150px)', got: 'evil-laugh.mp3', songs: ['evil-song-1.mp3', 'evil-song-2.mp3', 'evil-song-3.mp3'] },
+  'don-swarm':         { img: 'goblin.png',       w: 'min(24vw,105px)', got: 'goblin-heh.mp3', load: ['goblin-swarm.mp3'] },
+  'don-bomb':          { img: 'don-bomb.png',     w: 'min(34vw,150px)', got: 'fuse-hiss.mp3',  load: ['explosion.mp3'] },
+  'double-or-nothing': { img: 'don-coin.png',     w: 'min(30vw,130px)', got: 'coin-clink.mp3' }
 };
-const puEl = document.getElementById('pu'), evilTimer = document.getElementById('evil-timer');
+const PREVIEW_KINDS = { swarm: 'don-swarm', bomb: 'don-bomb', double: 'double-or-nothing', evil: 'evil-glasses' };
+const puEl = document.getElementById('pu'), puImg = document.getElementById('pu-img'), evilTimer = document.getElementById('evil-timer');
 const counterEl = document.getElementById('counter'), lblEl = document.getElementById('lbl');
+const $id = x => document.getElementById(x);
 let pu = null;              // the one floating now
+let act = null;             // the swarm, bomb or double or nothing that is running now
 let evilOn = false, evilMult = 1, evilEnd = 0, evilPreview = false, evilSong = null, evilTick = null;
+const puBusy = () => !!(pu || evilOn || act);
+loadBuf(HUM);
 function spawnPowerup(s) {
   const def = POWERUPS[s && s.kind];
-  if (!def || pu || evilOn) return;
-  const song = def.songs[Math.floor(Math.random() * def.songs.length)];
-  loadBuf(song); loadBuf(def.got);  // get them ready before the catch
+  if (!def || puBusy()) return;
+  const song = def.songs ? def.songs[Math.floor(Math.random() * def.songs.length)] : null;
+  [def.got, song].concat(def.load || []).forEach(u => { if (u) loadBuf(u); });  // get them ready before the catch
+  puImg.src = def.img; puEl.style.width = def.w;
   const vw = innerWidth, vh = innerHeight;
   puEl.hidden = false; puEl.className = '';
   const w = puEl.offsetWidth, h = puEl.offsetHeight || w * .4;
@@ -246,9 +298,10 @@ function floatStep(now) {
     pu.frame = requestAnimationFrame(floatStep); return;
   }
   puEl.style.pointerEvents = '';
-  if (!pu.hum) pu.hum = playUrl(pu.def.hum, { loop: true, volume: .35 });
+  if (!pu.hum) pu.hum = playUrl(HUM, { loop: true, volume: .35 });
   pu.age += dt;
   const vw = innerWidth, vh = innerHeight;
+  pu.w = puEl.offsetWidth || pu.w; pu.h = puEl.offsetHeight || pu.h;
   pu.x += pu.vx * Math.min(dt, .1); pu.y += pu.vy * Math.min(dt, .1);
   if (pu.x < 0) { pu.x = 0; pu.vx = Math.abs(pu.vx); } else if (pu.x > vw - pu.w) { pu.x = Math.max(0, vw - pu.w); pu.vx = -Math.abs(pu.vx); }
   if (pu.y < 0) { pu.y = 0; pu.vy = Math.abs(pu.vy); } else if (pu.y > vh - pu.h) { pu.y = Math.max(0, vh - pu.h); pu.vy = -Math.abs(pu.vy); }
@@ -269,18 +322,53 @@ function endFloat() {
 function catchPowerup(e) {
   if (e) { e.preventDefault(); e.stopPropagation(); }
   if (!pu || rareOn) return;
-  const p = pu;
+  const p = pu, kind = p.s.kind;
   cancelAnimationFrame(p.frame);
   if (p.hum) p.hum.stop(80);
   pu = null;
-  playUrl(p.def.got);
+  const got = playUrl(p.def.got); // the bomb's fuse hiss keeps going until it's won or missed
   puEl.classList.add('got'); puEl.style.pointerEvents = 'none';
   setTimeout(() => { if (!pu) { puEl.hidden = true; puEl.className = ''; } }, 300);
-  if (p.s.preview) { startEvil({ mult: 5, secs: 15 }, p.song, true); return; }
-  if (window.donCatch) window.donCatch(p.s.ticket).then(res => { if (res && res.ok) startEvil(res, p.song, false); }).catch(() => {});
+  if (partying) endParty();
+  if (p.s.preview) { act = { kind, starting: true }; return setTimeout(() => startPowerup(kind, {}, p, got, true), 150); }
+  if (!window.donCatch) return got.stop();
+  act = { kind, starting: true }; // nothing else can float in while the server answers
+  window.donCatch(p.s.ticket).then(res => {
+    if (res && res.ok) startPowerup(res.kind || kind, res, p, got, false);
+    else { act = null; got.stop(200); }
+  }).catch(() => { act = null; got.stop(200); });
+}
+function startPowerup(kind, res, p, got, preview) {
+  act = null;
+  if (kind === 'evil-glasses') { const songs = POWERUPS['evil-glasses'].songs; return startEvil(res, p.song || songs[Math.floor(Math.random() * songs.length)], preview); }
+  if (kind === 'don-swarm') return startSwarm(preview);
+  if (kind === 'don-bomb') return startBomb(got, preview);
+  if (kind === 'double-or-nothing') return startDouble(preview);
 }
 puEl.addEventListener('pointerdown', catchPowerup);
 puEl.addEventListener('click', e => { if (e.detail === 0) catchPowerup(e); });
+// pay a one-shot power-up: the server checks it and decides (in preview it's just pretend)
+function finishPowerup(n, flip, preview) {
+  if (preview || !window.donFinish) return Promise.resolve({ ok: true, preview: true, won: flip ? Math.random() < .5 : null });
+  return window.donFinish(n, flip).catch(() => ({ ok: false, reason: 'offline' }));
+}
+function addLocal(n) {
+  count += n; countEl.textContent = count.toLocaleString();
+  try { localStorage.setItem('don-counter', String(count)); } catch (e) {}
+}
+function popAt(x, y, text, cls) {
+  const p = document.createElement('div'); p.className = 'pop' + (cls ? ' ' + cls : ''); p.textContent = text;
+  p.style.left = (x - 20) + 'px'; p.style.top = (y - 28) + 'px';
+  document.body.appendChild(p); setTimeout(() => p.remove(), 800);
+}
+function resetPic() { clearTimeout(timer); const old = pic.src; pic.src = 'don.png'; if (old.startsWith('blob:')) setTimeout(() => URL.revokeObjectURL(old), 1000); }
+// put something just under (or over the bottom of) Don, where it lines up with him
+function placeByDon(el, fromBottom) {
+  const r = don.getBoundingClientRect();
+  el.style.left = r.left + 'px'; el.style.width = r.width + 'px'; el.style.top = (r.bottom + fromBottom) + 'px';
+}
+
+// ----- Evil glasses: x5 taps for 15 seconds -----
 function startEvil(res, song, preview) {
   if (partying) endParty();
   evilOn = true; evilMult = res.mult || 5; evilPreview = preview;
@@ -303,14 +391,223 @@ function endEvil() {
   evilTimer.hidden = true;
   lblEl.textContent = 'Don Counter'; counterEl.classList.remove('evil');
   if (evilSong) { evilSong.stop(700); evilSong = null; }
-  clearTimeout(timer);
-  const old = pic.src; pic.src = 'don.png';
-  if (old.startsWith('blob:')) setTimeout(() => URL.revokeObjectURL(old), 1000);
+  resetPic();
 }
+
+// ----- Don Swarm: 15 goblin Dons for 10 seconds, +10 each, big Don is frozen -----
+const SWARM_N = 15, SWARM_EACH = 10, SWARM_MS = 10000;
+const arena = $id('arena');
+function startSwarm(preview) {
+  const W = innerWidth, H = innerHeight, rand = (a, b) => a + Math.random() * (b - a);
+  const s = act = { kind: 'don-swarm', frozen: true, preview, gobs: [], caught: 0, leaving: false, last: 0, end: performance.now() + SWARM_MS,
+                    cackle: playUrl('goblin-swarm.mp3', { loop: true }), rand };
+  resetPic(); don.classList.add('frozen');
+  arena.textContent = '';
+  for (let i = 0; i < SWARM_N; i++) {
+    const el = document.createElement('button');
+    el.className = 'gob'; el.setAttribute('aria-label', 'Goblin Don');
+    const img = document.createElement('img'); img.src = 'goblin.png'; img.alt = ''; img.draggable = false; el.appendChild(img);
+    arena.appendChild(el);
+    const size = el.offsetWidth || 60, side = Math.floor(Math.random() * 4); // burst in from a random edge
+    let x = side === 0 ? -size : side === 1 ? W : rand(0, W - size);
+    let y = side === 2 ? -size : side === 3 ? H : rand(0, H - size);
+    if (side < 2) y = rand(0, H - size);
+    const ang = Math.atan2(rand(H * .3, H * .7) - y, rand(W * .3, W * .7) - x), sp = rand(285, 540);
+    const g = { el, x, y, vx: Math.cos(ang) * sp, vy: Math.sin(ang) * sp, size, alive: true, entered: false, flip: false };
+    el.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); hitGoblin(s, g, e); });
+    s.gobs.push(g);
+  }
+  s.raf = requestAnimationFrame(t => swarmStep(s, t));
+}
+function hitGoblin(s, g, e) {
+  if (!g.alive || s.leaving || act !== s) return;
+  g.alive = false; s.caught++;
+  addLocal(SWARM_EACH);
+  playUrl('goblin-heh.mp3');
+  popAt(e.clientX, e.clientY, '+' + SWARM_EACH);
+  g.el.classList.add('dead'); setTimeout(() => g.el.remove(), 260);
+  if (s.caught === SWARM_N) endSwarm(s);
+}
+function swarmStep(s, t) {
+  if (act !== s) return;
+  const dt = Math.min(.05, (t - (s.last || t)) / 1000); s.last = t;
+  const W = innerWidth, H = innerHeight, rand = s.rand;
+  if (!s.leaving && t >= s.end) { // time's up: the rest run for the nearest edge
+    s.leaving = true;
+    for (const g of s.gobs) {
+      if (!g.alive) continue;
+      const cx = g.x + g.size / 2, cy = g.y + g.size / 2, d = [cx, W - cx, cy, H - cy], m = d.indexOf(Math.min(...d)), sp = rand(700, 1000);
+      g.vx = m === 0 ? -sp : m === 1 ? sp : rand(-150, 150);
+      g.vy = m === 2 ? -sp : m === 3 ? sp : rand(-150, 150);
+    }
+    if (s.cackle) s.cackle.stop(600);
+  }
+  let on = 0;
+  for (const g of s.gobs) {
+    if (!g.alive) continue;
+    if (!s.leaving) { // chaos: random jolts and the odd sharp turn
+      g.vx += rand(-675, 675) * dt; g.vy += rand(-675, 675) * dt;
+      if (Math.random() < 1.2 * dt) { const a = rand(0, Math.PI * 2), v = rand(315, 585); g.vx = Math.cos(a) * v; g.vy = Math.sin(a) * v; }
+      const sp = Math.hypot(g.vx, g.vy);
+      if (sp > 615) { g.vx *= 615 / sp; g.vy *= 615 / sp; } else if (sp < 240) { g.vx *= 240 / sp; g.vy *= 240 / sp; }
+    } else { g.vx *= 1 + 2.5 * dt; g.vy *= 1 + 2.5 * dt; }
+    g.x += g.vx * dt; g.y += g.vy * dt;
+    if (g.x >= 0 && g.y >= 0 && g.x <= W - g.size && g.y <= H - g.size) g.entered = true;
+    if (!s.leaving && g.entered) {
+      if (g.x < 0) { g.x = 0; g.vx = Math.abs(g.vx); }
+      if (g.x > W - g.size) { g.x = W - g.size; g.vx = -Math.abs(g.vx); }
+      if (g.y < 0) { g.y = 0; g.vy = Math.abs(g.vy); }
+      if (g.y > H - g.size) { g.y = H - g.size; g.vy = -Math.abs(g.vy); }
+    }
+    if (g.vx) g.flip = g.vx < 0;
+    g.el.style.transform = `translate(${g.x}px,${g.y}px) rotate(${Math.sin(t / 60 + g.size) * 14}deg) scaleX(${g.flip ? -1 : 1})`;
+    if (g.x > -g.size * 2 && g.x < W + g.size && g.y > -g.size * 2 && g.y < H + g.size) on++;
+    else if (s.leaving) { g.alive = false; g.el.remove(); }
+  }
+  if (s.leaving && on === 0) return endSwarm(s);
+  s.raf = requestAnimationFrame(t2 => swarmStep(s, t2));
+}
+function endSwarm(s) {
+  if (act !== s) return;
+  cancelAnimationFrame(s.raf);
+  for (const g of s.gobs) g.el.remove();
+  if (s.cackle) s.cackle.stop(600);
+  don.classList.remove('frozen');
+  act = null;
+  finishPowerup(s.caught, false, s.preview);
+}
+
+// ----- Don Bomb: a 6 second fuse, mash Don 40 times to win +300 -----
+const BOMB_TAPS = 40, BOMB_MS = 6000, BOMB_BONUS = 300;
+const fuseEl = $id('fuse'), meterEl = $id('meter'), meterFill = $id('meter-fill'), missedEl = $id('missed');
+function startBomb(hiss, preview) {
+  const b = act = { kind: 'don-bomb', preview, hiss, taps: 0, t0: performance.now() };
+  placeByDon(meterEl, 10); meterFill.style.width = '0'; meterEl.hidden = false;
+  fuseEl.hidden = false;
+  const step = now => {
+    if (act !== b) return;
+    const k = Math.min(1, (now - b.t0) / BOMB_MS);
+    fuseEl.style.transform = `scaleX(${1 - k})`;
+    const amp = 1 + k * k * 9; // shakes harder as the fuse burns
+    don.style.transform = `translate(${(Math.random() * 2 - 1) * amp}px,${(Math.random() * 2 - 1) * amp}px) rotate(${(Math.random() * 2 - 1) * amp * .3}deg)`;
+    if (k >= 1) return endBomb(b, false);
+    b.raf = requestAnimationFrame(step);
+  };
+  b.raf = requestAnimationFrame(step);
+}
+function bombTap() {
+  const b = act; b.taps++;
+  meterFill.style.width = Math.min(100, b.taps / BOMB_TAPS * 100) + '%';
+  if (b.taps >= BOMB_TAPS) endBomb(b, true);
+}
+function endBomb(b, won) {
+  if (act !== b) return;
+  cancelAnimationFrame(b.raf);
+  if (b.hiss) b.hiss.stop();
+  fuseEl.hidden = true; meterEl.hidden = true; don.style.transform = '';
+  if (won) {
+    act = null;
+    playUrl('explosion.mp3');
+    flashBig('+' + BOMB_BONUS);
+    addLocal(BOMB_BONUS);
+    finishPowerup(b.taps, false, b.preview);
+  } else {
+    // a miss is quiet: grey Don for a second and a small "missed"
+    b.frozen = true; don.classList.add('grey'); resetPic();
+    placeByDon(missedEl, 12); missedEl.hidden = false; requestAnimationFrame(() => missedEl.classList.add('on'));
+    setTimeout(() => { don.classList.remove('grey'); missedEl.classList.remove('on'); setTimeout(() => { missedEl.hidden = true; }, 400); if (act === b) act = null; }, 1000);
+  }
+}
+function flashBig(text) {
+  const f = $id('flash'), big = $id('big');
+  f.classList.remove('go'); void f.offsetWidth; f.classList.add('go');
+  big.textContent = text; big.classList.remove('go'); void big.offsetWidth; big.classList.add('go');
+}
+
+// ----- Double or Nothing: 10 seconds of taps into a pot, then bank it or flip for double -----
+const POT_MS = 10000, CHOICE_SECS = 5;
+const potEl = $id('pot'), choiceEl = $id('choice'), bankBtn = $id('bank'), flipBtn = $id('flip'), coinEl = $id('coin-spin');
+function startDouble(preview) {
+  const d = act = { kind: 'double-or-nothing', preview, pot: 0, end: performance.now() + POT_MS };
+  potEl.textContent = 'Pot: 0'; potEl.hidden = false; fuseEl.hidden = false;
+  const step = now => {
+    if (act !== d || d.choosing) return;
+    const left = d.end - now;
+    fuseEl.style.transform = `scaleX(${Math.max(0, left / POT_MS)})`;
+    if (left <= 0) return offerChoice(d);
+    requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+function potTap(x, y) {
+  const d = act; d.pot++; potEl.textContent = 'Pot: ' + d.pot.toLocaleString();
+  popAt(x, y, '+1');
+}
+function offerChoice(d) {
+  d.choosing = true; d.frozen = true; fuseEl.hidden = true;
+  placeByDon(choiceEl, -70); choiceEl.hidden = false;
+  let left = CHOICE_SECS;
+  bankBtn.textContent = 'Bank (' + left + ')';
+  d.tick = setInterval(() => { left--; bankBtn.textContent = 'Bank (' + left + ')'; if (left <= 0) bankPot(); }, 1000);
+}
+function closeChoice(d) { clearInterval(d.tick); choiceEl.hidden = true; }
+function endDouble(d) {
+  if (act !== d) return;
+  act = null; potEl.hidden = true; don.classList.remove('grey');
+}
+function slamIn(n) {
+  addLocal(n);
+  countEl.classList.remove('slam'); void countEl.offsetWidth; countEl.classList.add('slam');
+}
+function bankPot() {
+  const d = act; if (!d || d.kind !== 'double-or-nothing' || !d.choosing || d.done) return;
+  d.done = true; closeChoice(d);
+  playUrl('coin-clink.mp3', { volume: .7 });
+  finishPowerup(d.pot, false, d.preview).then(res => {
+    slamIn(res.ok && !res.preview ? res.bonus : d.pot);
+    endDouble(d);
+  });
+}
+function flipPot() {
+  const d = act; if (!d || d.kind !== 'double-or-nothing' || !d.choosing || d.done) return;
+  d.done = true; closeChoice(d);
+  const r = don.getBoundingClientRect();
+  coinEl.style.left = (r.left + r.width / 2) + 'px'; coinEl.style.top = (r.top + r.height / 2) + 'px';
+  coinEl.hidden = false; coinEl.classList.add('spin');
+  playUrl('coin-clink.mp3', { volume: .6 });
+  const t0 = performance.now();
+  finishPowerup(d.pot, true, d.preview).then(res => {
+    // let the coin spin for about a second, whatever the server's speed
+    setTimeout(() => {
+      coinEl.classList.remove('spin'); coinEl.hidden = true;
+      if (!res.ok) { potEl.textContent = "Couldn't reach the server"; return setTimeout(() => endDouble(d), 1500); }
+      const won = !!res.won, got = res.preview ? (won ? d.pot * 2 : 0) : res.bonus;
+      if (won) {
+        playUrl('coin-clink.mp3');
+        potEl.textContent = 'Pot: ' + got.toLocaleString();
+        flashBig('+' + got.toLocaleString());
+        setTimeout(() => { slamIn(got); endDouble(d); }, 450);
+      } else {
+        // lost it all: the pot drains to zero, Don laughs and goes grey for a second
+        playSound(); don.classList.add('grey');
+        const from = d.pot, s0 = performance.now();
+        const drain = now => { const k = Math.min(1, (now - s0) / 700); potEl.textContent = 'Pot: ' + Math.round(from * (1 - k)).toLocaleString(); if (k < 1) requestAnimationFrame(drain); };
+        requestAnimationFrame(drain);
+        setTimeout(() => endDouble(d), 1000);
+      }
+    }, Math.max(0, 1000 - (performance.now() - t0)));
+  });
+}
+bankBtn.addEventListener('click', bankPot);
+flipBtn.addEventListener('click', flipPot);
+
 window.donSpawn = spawnPowerup;
-if (/[?&]evil\b/.test(location.search)) {
-  let shown = false;
-  window.donPreviewEvil = () => { if (shown) return; shown = true; setTimeout(() => spawnPowerup({ kind: 'evil-glasses', float_secs: 9, preview: true }), 2500); };
+{
+  const m = location.search.match(/[?&]pu=(\w+)/), kind = m ? PREVIEW_KINDS[m[1]] : /[?&]evil\b/.test(location.search) ? 'evil-glasses' : null;
+  if (kind) {
+    let shown = false;
+    window.donPreviewPu = () => { if (shown) return; shown = true; setTimeout(() => spawnPowerup({ kind, float_secs: 9, preview: true }), 2500); };
+  }
 }
 
 function playSound() {
@@ -350,26 +647,34 @@ don.addEventListener('click', e => { if (e.detail === 0) hit(0, 0); });
 function hit(cx, cy) {
   if (rareOn) return; // Rare Don can't be skipped: taps during the clip do nothing
   if (window.donNeedsName && window.donNeedsName()) return; // name first
+  if (act && (act.frozen || act.starting)) return; // swarm out, bomb missed, or picking bank/flip: Don is frozen
   if (partying) endParty();
-  // Evil Don: each tap is worth more, and no Rare Don or celebration gets in the way
+  // Evil Don: each tap is worth more. During any power-up, no Rare Don or celebration gets in the way
   const mult = evilOn ? evilMult : 1;
-  const lucky = !evilOn && Math.random() < RARE_ODDS;
-  const party = !lucky && !evilOn && (count + 1) % CHEER_EVERY === 0;
+  const quiet = evilOn || !!act;
+  const lucky = !quiet && Math.random() < RARE_ODDS;
+  const party = !lucky && !quiet && (count + 1) % CHEER_EVERY === 0;
+  const pot = act && act.kind === 'double-or-nothing';
   if (!party && !lucky) playSound();
   don.classList.remove('squish'); void don.offsetWidth; don.classList.add('squish');
   const r = don.getBoundingClientRect();
   const p = document.createElement('div');
   p.className = lucky ? 'pop big' : evilOn ? 'pop evil' : 'pop'; p.textContent = lucky ? 'Rare Don!' : '+' + mult;
+  if (pot) p.remove(); // Double or Nothing shows its own
   p.style.left = ((cx || r.left + r.width / 2) - (lucky ? 60 : 14)) + 'px';
   p.style.top = ((cy || r.top + r.height / 2) - 24) + 'px';
   document.body.appendChild(p);
   setTimeout(() => p.remove(), 800);
 
-  count += mult;
-  countEl.textContent = count.toLocaleString();
-  try { localStorage.setItem('don-counter', String(count)); } catch (e) {}
-  if (window.donOnlineAdd) window.donOnlineAdd(evilOn && !evilPreview);
-  if (window.donPreviewEvil) window.donPreviewEvil();
+  if (pot) potTap(cx || r.left + r.width / 2, cy || r.top + r.height / 2); // into the pot, not the counter (the server pays it at the end)
+  else {
+    count += mult;
+    countEl.textContent = count.toLocaleString();
+    try { localStorage.setItem('don-counter', String(count)); } catch (e) {}
+    if (window.donOnlineAdd) window.donOnlineAdd(evilOn && !evilPreview);
+  }
+  if (act && act.kind === 'don-bomb') bombTap();
+  if (window.donPreviewPu) window.donPreviewPu();
   if (evilOn) return; // Evil Don's gif keeps looping on its own
 
   n++;
