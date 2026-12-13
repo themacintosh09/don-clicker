@@ -42,8 +42,8 @@ let ctx = null, buf = null, src = null;
 const fallback = new Audio('don-laugh-now.mp3'); fallback.preload = 'auto';
 try { ctx = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) {}
 fetch('don-laugh-now.mp3').then(r => r.arrayBuffer()).then(a => ctx && ctx.decodeAudioData(a)).then(b => { if (b) buf = b; }).catch(() => {});
-// Celebration every 500 clicks: cheering clip, applause starts 3s in
-const CHEER_EVERY = 500, APPLAUSE_AT = 3;
+// Celebration every 100 clicks: cheering clip, applause starts 3s in
+const CHEER_EVERY = 100, APPLAUSE_AT = 3;
 const cheer = document.getElementById('cheer');
 let applauseBuf = null, applauseSrc = null, partying = false, applauseDue = false, watch = null;
 const applauseEl = new Audio('applause.mp3'); applauseEl.preload = 'auto';
