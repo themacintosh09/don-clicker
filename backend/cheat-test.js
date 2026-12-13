@@ -44,6 +44,7 @@ async function powerups() {
   // jump ahead: pretend this player has tapped for 6 minutes
   sql(`update don_players set pu_need = 0 where id = '${pid}'`);
   await sleep(2100); r = await sub(10); const spawn = r.body.spawn;
+  sql(`update don_players set pu_ticket_kind = 'evil-glasses' where id = '${pid}'`); // the roll is random: test the glasses here
   console.log(`(after 6 minutes of tapping the glasses appeared: ${!!spawn}, kind ${spawn && spawn.kind}, floats ${spawn && spawn.float_secs}s)`);
 
   // P4. Another player steals the ticket
@@ -106,8 +107,68 @@ async function powerups() {
   r = await raw('don_players?select=pu_ticket', 'GET'); report("Read everyone's glasses tickets", '-', 0, r.status >= 400, `HTTP ${r.status}`);
 }
 
+// Update 0.6: Don Swarm, Don Bomb and Double or Nothing (local copy only: it fast-forwards the clock)
+async function oneShots() {
+  if (!LOCAL) return;
+  IP = '10.0.2.1';
+  const pid = id(); let seq = 0, r;
+  const sub = (clicks, boost = 0) => rpc('don_submit', { p_id: pid, p_seq: ++seq, p_clicks: clicks, p_boost: boost });
+  const fin = (n, flip = false) => rpc('don_finish', { p_id: pid, p_n: n, p_flip: flip });
+  // hand this player a power-up of one kind and catch it; "ago" pretends the catch was that many seconds ago
+  const get = async (kind, ago = 0) => {
+    sql(`update don_players set pu_need = 0, pu_ticket = null, pu_end = null, last_at = now() - interval '3 seconds' where id = '${pid}'; update don_ips set pu_spawns = 0 where ip = '${IP}'`);
+    r = await sub(5); const sp = r.body.spawn;
+    sql(`update don_players set pu_ticket_kind = '${kind}' where id = '${pid}'`);
+    r = await rpc('don_catch', { p_id: pid, p_ticket: sp.ticket });
+    if (ago) sql(`update don_players set pu_start = pu_start - interval '${ago} seconds', pu_end = pu_end - interval '${ago} seconds' where id = '${pid}'`);
+    return r.body;
+  };
+  await sub(20);
+
+  r = await fin(15); report('Claim a swarm reward without catching anything', 150, r.body.bonus || 0, !r.body.ok, r.body.reason);
+
+  // spawn odds: the server's weighted roll over 4,000 tries
+  const odds = sql(`select string_agg(kind || ' ' || round(100.0 * c / 4000) || '%', ', ' order by kind) from (select kind, count(*) c from generate_series(1, 4000) g, lateral (select kind from don_powerups where weight > 0 and g > 0 order by -ln(1 - random()) / weight limit 1) t group by kind) u`);
+  console.log(`(spawn roll over 4,000 tries: ${odds})`);
+
+  // Swarm
+  let c = await get('don-swarm'); console.log(`(swarm caught: ${c.ok}, lasts ${c.secs}s)`);
+  r = await fin(1000); report('Claim 1,000 goblins in a swarm', 10000, r.body.bonus, r.body.bonus <= 150, `paid ${r.body.bonus} (max 150)`);
+  r = await fin(15); report('Claim the same swarm a second time', 150, r.body.bonus || 0, !r.body.ok, r.body.reason);
+  c = await get('don-swarm'); await sleep(2100);
+  r = await sub(0, 200); report('Send x5 boosted taps during a swarm', 1000, r.body.bonus, r.body.bonus === 0, `paid as ${r.body.accepted} normal taps`);
+  r = await fin(-5); report('Claim minus 5 goblins', '-', 0, !r.body.ok, r.body.reason);
+  c = await get('don-swarm', 60); r = await fin(15); report('Claim a swarm a minute after it ended', 150, r.body.bonus || 0, !r.body.ok, r.body.reason);
+
+  // Bomb
+  c = await get('don-bomb'); r = await fin(40);
+  report('Defuse the bomb instantly (40 taps in 0 seconds)', 300, r.body.bonus, r.body.bonus === 0, 'nobody taps 40 times that fast');
+  c = await get('don-bomb', 3); r = await fin(39); report('Defuse the bomb with 39 taps', 300, r.body.bonus, r.body.bonus === 0, '');
+  c = await get('don-bomb', 15); r = await fin(40); report('Defuse the bomb 15 seconds after the 6 second fuse', 300, r.body.bonus, r.body.bonus === 0, '');
+  c = await get('don-bomb', 3); r = await fin(40); console.log(`(real player: 40 taps in 3 seconds pays ${r.body.bonus})`);
+  r = await fin(40); report('Get paid for the same bomb twice', 300, r.body.bonus || 0, !r.body.ok, r.body.reason);
+
+  // Double or Nothing
+  c = await get('double-or-nothing', 10); r = await fin(100000, false);
+  report('Bank a 100,000 tap pot', 100000, r.body.bonus, r.body.bonus <= 210, `paid ${r.body.bonus} (max 20 taps/s for 10s + 10)`);
+  c = await get('double-or-nothing', 2); r = await fin(200, false);
+  report('Bank a 200 tap pot 2 seconds into the 10', 200, r.body.bonus, r.body.bonus <= 50, `paid ${r.body.bonus}`);
+  c = await get('double-or-nothing', 10); r = await fin(100, true); r2 = await fin(100, true);
+  report('Flip, then flip again after losing (or winning)', '-', r2.body.bonus || 0, !r2.body.ok, r2.body.reason);
+  let wins = 0, flips = 0;
+  for (let i = 0; i < 40; i++) {
+    c = await get('double-or-nothing', 10); r = await fin(50, true); flips++; if (r.body.won) wins++;
+    if (r.body.won && r.body.bonus !== 2 * r.body.n) console.log('WRONG doubled amount', r.body);
+  }
+  report('Server-side flip is fair (not always a win)', '-', wins, wins > 5 && wins < 35, `${wins} wins in ${flips} flips`);
+  c = await get('double-or-nothing', 10);
+  r = await rpc('don_finish', { p_id: pid, p_n: 50, p_flip: true, p_won: true });
+  report('Tell the server "I won the flip"', 100, r.body?.bonus || 0, r.status >= 400, `HTTP ${r.status} (there is no way to pick the result)`);
+}
+let r2;
+
 (async () => {
-  if (ONLY_PU) { await powerups(); return summary(); }
+  if (ONLY_PU) { await powerups(); await oneShots(); return summary(); }
   // 1. One giant forged batch
   let p = id(); let r = await rpc('don_submit', { p_id: p, p_seq: 1, p_clicks: 1000000 });
   report('Send 1,000,000 clicks in one request', 1000000, await score(p), r.body?.ok === false, r.body?.reason);
@@ -170,6 +231,7 @@ async function powerups() {
   r = await rpc('don_set_name', { p_id: id(), p_name: 'NoClicks' }); report('Join the board without ever clicking', '-', 0, !r.body.ok, r.body.reason);
 
   await powerups();
+  await oneShots();
   summary();
 })();
 function summary() {

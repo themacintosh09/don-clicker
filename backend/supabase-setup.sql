@@ -4,7 +4,7 @@
 -- It is safe to run again later (for example after an update): it never deletes scores.
 --
 -- Anti-cheat lives here, on the server, so editing the web page can't get around it:
---   * Nobody can read or write the tables directly. The page can only call the four
+--   * Nobody can read or write the tables directly. The page can only call the five
 --     functions at the bottom, and each one checks everything it is given.
 --   * Clicks earn "credit" at most MAX_CPS per second (a fast human). A batch can only
 --     spend the credit that has built up, so a script that claims a million clicks gets
@@ -14,11 +14,18 @@
 --   * Each player can add at most DAY_CAP clicks per day (UTC).
 --   * Each internet address has its own, bigger, speed limit and daily cap, and can only
 --     start a few new players per hour, so making lots of fake players doesn't help.
---   * Power-ups (evil glasses): only the server decides when one appears, based on how long
---     you've really been tapping (3 to 6 minutes). Catching one needs the secret ticket the
---     server handed out, before it runs out. Boosted taps are only paid during the server's own
---     15 second window, at most MAX_CPS taps per second, and the window's clicks don't count
---     toward the daily cap. Each internet address can get at most IP_SPAWNS_PER_HR per hour.
+--   * Power-ups: only the server decides when one appears (after 4 minutes of real tapping)
+--     and which one (a weighted roll from the don_powerups table). Catching one needs the secret
+--     ticket the server handed out, before it runs out. Each internet address can get at most
+--     IP_SPAWNS_PER_HR per hour. Power-up clicks don't count toward the daily cap.
+--       - Evil glasses: x5 taps, only paid during the server's own 15 second window, at most
+--         MAX_CPS taps per second.
+--       - Don Swarm: +10 per goblin, at most 15 goblins (150), paid once.
+--       - Don Bomb: +300, paid once, only if 40 taps fit in the time since the catch and it
+--         didn't take longer than the fuse.
+--       - Double or Nothing: the pot is capped at MAX_CPS taps per second of the 10 second
+--         window and uses up tap credit. The SERVER flips the coin.
+--     Each one-shot power-up (swarm, bomb, double) can only be paid once, by don_finish.
 --   * Names: 2 to 16 letters, numbers, spaces and . _ - ' only, no swear words, no repeats.
 
 -- ---------- Tables ----------
@@ -66,6 +73,10 @@ alter table public.don_players add column if not exists pu_start     timestamptz
 alter table public.don_players add column if not exists pu_end       timestamptz;
 alter table public.don_players add column if not exists pu_taps      integer not null default 0;
 alter table public.don_players add column if not exists bonus_clicks bigint not null default 0;
+alter table public.don_players add column if not exists pu_done      boolean not null default true; -- one-shot reward already paid (or not owed)
+-- update 0.6: a power-up every 4 minutes of tapping (it used to be a random 3 to 6)
+alter table public.don_players alter column pu_need set default 240;
+update public.don_players set pu_need = 240 where pu_need <> 240;
 alter table public.don_ips add column if not exists pu_hour_start timestamptz not null default now();
 alter table public.don_ips add column if not exists pu_spawns    integer not null default 0;
 
@@ -80,7 +91,13 @@ create table if not exists public.don_powerups (
   float_secs integer not null check (float_secs between 2 and 60)
 );
 -- Running this file again resets these rows to the values here.
-insert into public.don_powerups (kind, weight, mult, secs, float_secs) values ('evil-glasses', 1, 5, 15, 9)
+-- Odds (update 0.6): Swarm 40%, Double or Nothing 25%, Bomb 20%, Evil glasses 15%.
+-- For swarm, bomb and double, mult is 1 (no boosted taps) and secs is how long the event lasts.
+insert into public.don_powerups (kind, weight, mult, secs, float_secs) values
+  ('evil-glasses',      15, 5, 15, 9),
+  ('don-swarm',         40, 1, 10, 9),
+  ('don-bomb',          20, 1,  6, 9),
+  ('double-or-nothing', 25, 1, 10, 9)
   on conflict (kind) do update set weight = excluded.weight, mult = excluded.mult, secs = excluded.secs, float_secs = excluded.float_secs;
 
 -- Lock the tables: row level security on with no policies means the public key can't touch them.
@@ -166,8 +183,8 @@ declare
   IP_CPS        constant double precision := 150;    -- per internet address (schools share one)
   IP_DAY_CAP    constant bigint := 400000;
   IP_NEW_PER_HR constant integer := 20;              -- new players per address per hour
-  PU_MIN_SECS   constant double precision := 180;    -- power-ups appear after 3 to 6 minutes of tapping
-  PU_MAX_SECS   constant double precision := 360;
+  PU_MIN_SECS   constant double precision := 240;    -- a power-up appears after 4 minutes of tapping
+  PU_MAX_SECS   constant double precision := 240;
   PU_SECS_PER_TAP constant double precision := 2;    -- each tap counts as at most 2 seconds of "tapping"
   PU_LATE_SECS  constant double precision := 120;    -- boosted taps may arrive this late (batches, bad signal)
   PU_SLACK_TAPS constant integer := 10;              -- small allowance for clock differences
@@ -244,7 +261,7 @@ begin
   -- boosted taps: only inside the server's own power-up window, at most MAX_CPS per second of it.
   -- They still use up tap speed credit, but not the daily caps.
   if p_boost > 0 then
-    if p.pu_start is not null and v_now <= p.pu_end + make_interval(secs => PU_LATE_SECS) then
+    if p.pu_start is not null and p.pu_mult > 1 and v_now <= p.pu_end + make_interval(secs => PU_LATE_SECS) then
       v_room := MAX_CPS * greatest(0, extract(epoch from least(v_now, p.pu_end) - p.pu_start)) + PU_SLACK_TAPS - p.pu_taps;
       v_boost := greatest(0, least(p_boost::double precision, floor(v_room), floor(p.credit), floor(a.credit)))::integer;
     end if;
@@ -319,9 +336,84 @@ begin
     return json_build_object('ok', false, 'reason', 'no_powerup');
   end if;
   update public.don_players set pu_ticket = null, pu_kind = k.kind, pu_mult = k.mult,
-      pu_start = v_now, pu_end = v_now + make_interval(secs => k.secs), pu_taps = 0
+      pu_start = v_now, pu_end = v_now + make_interval(secs => k.secs), pu_taps = 0,
+      pu_done = (k.kind not in ('don-swarm', 'don-bomb', 'double-or-nothing'))
     where id = p_id;
   return json_build_object('ok', true, 'kind', k.kind, 'mult', k.mult, 'secs', k.secs);
+end $$;
+
+-- Finish a one-shot power-up and get paid. Can only be paid once per catch.
+--   Don Swarm: p_n = goblins tapped. Don Bomb: p_n = taps on Don during the fuse (a win needs 40).
+--   Double or Nothing: p_n = taps in the pot, p_flip = true to flip, false to bank. The server flips.
+create or replace function public.don_finish(p_id uuid, p_n integer, p_flip boolean default false)
+returns json
+language plpgsql security definer set search_path = public as $$
+declare
+  MAX_CPS        constant double precision := 20;   -- same tap speed limit as don_submit
+  BUCKET_SECS    constant double precision := 30;   -- same as don_submit
+  SWARM_EACH     constant integer := 10;            -- per goblin
+  SWARM_MAX      constant integer := 15;            -- goblins in a swarm
+  BOMB_TAPS      constant integer := 40;            -- taps to defuse
+  BOMB_BONUS     constant integer := 300;
+  BOMB_LATE_SECS constant double precision := 4;    -- network delay allowed after the fuse runs out
+  POT_SLACK      constant integer := 10;            -- small allowance for clock differences
+  CHOICE_SECS    constant double precision := 5;    -- Double or Nothing: time to pick bank or flip
+  FINISH_LATE    constant double precision := 30;   -- how long after the event ends it can still be paid
+  v_now timestamptz := clock_timestamp();
+  p public.don_players%rowtype;
+  v_secs double precision;
+  v_len double precision;
+  v_n integer := 0;
+  v_bonus bigint := 0;
+  v_won boolean := null;
+  v_total bigint;
+begin
+  if p_id is null or p_n is null or p_flip is null or p_n < 0 or p_n > 100000 then
+    return json_build_object('ok', false, 'reason', 'bad_request');
+  end if;
+  select * into p from public.don_players where id = p_id for update;
+  if not found or p.pu_done or p.pu_start is null
+     or p.pu_kind not in ('don-swarm', 'don-bomb', 'double-or-nothing') then
+    return json_build_object('ok', false, 'reason', 'nothing_to_finish');
+  end if;
+  v_secs := extract(epoch from v_now - p.pu_start);           -- time since the catch
+  v_len  := extract(epoch from p.pu_end - p.pu_start);        -- how long the event lasts
+  if v_secs > v_len + CHOICE_SECS + FINISH_LATE then
+    update public.don_players set pu_done = true where id = p_id;
+    return json_build_object('ok', false, 'reason', 'too_late');
+  end if;
+
+  if p.pu_kind = 'don-swarm' then
+    v_n := least(p_n, SWARM_MAX);
+    v_bonus := v_n * SWARM_EACH;
+  elsif p.pu_kind = 'don-bomb' then
+    -- 40 taps take at least 2 seconds at the fastest human speed, and it has to beat the fuse
+    v_n := p_n;
+    if p_n >= BOMB_TAPS and v_secs >= BOMB_TAPS / MAX_CPS and v_secs <= v_len + BOMB_LATE_SECS then
+      v_bonus := BOMB_BONUS;
+    end if;
+  else
+    -- the pot: at most MAX_CPS taps per second of the window, and it spends tap credit
+    -- (pot taps aren't sent as normal taps, so this is the only place they're paid)
+    -- (credit refills first, the same way don_submit does it)
+    p.credit := least(MAX_CPS * BUCKET_SECS, p.credit + MAX_CPS * greatest(0, extract(epoch from v_now - p.last_at)));
+    p.last_at := v_now;
+    v_n := greatest(0, least(p_n::double precision, floor(MAX_CPS * least(v_secs, v_len)) + POT_SLACK, floor(p.credit)))::integer;
+    p.credit := p.credit - v_n;
+    if p_flip then
+      v_won := random() < 0.5;
+      v_bonus := case when v_won then v_n * 2 else 0 end;
+    else
+      v_bonus := v_n;
+    end if;
+  end if;
+
+  update public.don_players set pu_done = true, credit = p.credit, last_at = p.last_at,
+      clicks = clicks + v_bonus, bonus_clicks = bonus_clicks + v_bonus
+    where id = p_id;
+  update public.don_total set total = total + v_bonus where id = 1 returning total into v_total;
+  return json_build_object('ok', true, 'kind', p.pu_kind, 'bonus', v_bonus, 'won', v_won, 'n', v_n,
+    'clicks', p.clicks + v_bonus, 'total', v_total);
 end $$;
 
 -- Pick or change your leaderboard name.
@@ -368,14 +460,16 @@ language sql stable security definer set search_path = public as $$
   );
 $$;
 
--- Only these four functions are open to the public key.
+-- Only these five functions are open to the public key.
 revoke all on function public.don_submit(uuid, bigint, integer, integer) from public;
 revoke all on function public.don_catch(uuid, uuid) from public;
+revoke all on function public.don_finish(uuid, integer, boolean) from public;
 revoke all on function public.don_set_name(uuid, text) from public;
 revoke all on function public.don_board(uuid) from public;
 revoke all on function public.don_client_ip() from public, anon, authenticated;
 revoke all on function public.don_name_problem(text) from public, anon, authenticated;
 grant execute on function public.don_submit(uuid, bigint, integer, integer) to anon, authenticated;
 grant execute on function public.don_catch(uuid, uuid) to anon, authenticated;
+grant execute on function public.don_finish(uuid, integer, boolean) to anon, authenticated;
 grant execute on function public.don_set_name(uuid, text) to anon, authenticated;
 grant execute on function public.don_board(uuid) to anon, authenticated;

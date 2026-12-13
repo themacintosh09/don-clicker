@@ -121,6 +121,11 @@
 
   // catching a power-up: the server checks the secret ticket and starts the boost window
   window.donCatch = ticket => rpc('don_catch', { p_id: pid, p_ticket: ticket });
+  // swarm, bomb and double or nothing: the server checks what you did and pays it once (it also flips the coin)
+  window.donFinish = (n, flip) => rpc('don_finish', { p_id: pid, p_n: n, p_flip: !!flip }).then(res => {
+    if (res && res.ok) { serverTotal = res.total; myClicks = res.clicks; showTotal(); }
+    return res;
+  });
 
   // ---------- leaderboard ----------
   const lb = $('lb'), list = $('lb-list'), me = $('lb-me');
