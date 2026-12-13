@@ -87,7 +87,7 @@ body{min-height:100vh;min-height:100svh;display:flex;flex-direction:column;align
 <div id="gate" hidden><form id="gate-form" autocomplete="off"><h1>Enter your name</h1>
 <input id="gate-name" maxlength="16" placeholder="Your name" aria-label="Your name" enterkeyhint="go">
 <button type="submit">Start clicking</button><div id="gate-msg" aria-live="polite"></div></form></div>
-<img src="don-laugh.gif" alt="" hidden><img src="don-evil.png" alt="" hidden>
+<img src="don-laugh.gif" alt="" hidden>
 <script>
 {
 const pic = document.getElementById('pic');
@@ -286,7 +286,8 @@ function startEvil(res, song, preview) {
   evilOn = true; evilMult = res.mult || 5; evilPreview = preview;
   evilEnd = performance.now() + (res.secs || 15) * 1000;
   window.donBoostMult = evilMult;
-  clearTimeout(timer); pic.src = 'don-evil.png';
+  // the Evil Don gif loops the whole time; taps don't restart it
+  clearTimeout(timer); pic.src = evilBlob ? URL.createObjectURL(evilBlob) : 'don-evil.gif';
   evilSong = playUrl(song);
   const tick = () => {
     const left = Math.ceil((evilEnd - performance.now()) / 1000);
@@ -302,7 +303,9 @@ function endEvil() {
   evilTimer.hidden = true;
   lblEl.textContent = 'Don Counter'; counterEl.classList.remove('evil');
   if (evilSong) { evilSong.stop(700); evilSong = null; }
-  clearTimeout(timer); pic.src = 'don.png';
+  clearTimeout(timer);
+  const old = pic.src; pic.src = 'don.png';
+  if (old.startsWith('blob:')) setTimeout(() => URL.revokeObjectURL(old), 1000);
 }
 window.donSpawn = spawnPowerup;
 if (/[?&]evil\b/.test(location.search)) {
@@ -362,28 +365,28 @@ function hit(cx, cy) {
   document.body.appendChild(p);
   setTimeout(() => p.remove(), 800);
 
-  n++;
-  let url;
-  const gif = evilOn ? evilBlob : blob;
-  if (gif) {
-    url = URL.createObjectURL(gif);
-    if (lastUrl) { const old = lastUrl; setTimeout(() => URL.revokeObjectURL(old), 1000); }
-    lastUrl = url;
-  } else {
-    url = (evilOn ? 'don-evil.gif?r=' : 'don-laugh.gif?r=') + n;
-  }
   count += mult;
-  if (party || lucky) { URL.revokeObjectURL(url); lastUrl = null; if (party) startParty(); else startRare(); }
-  else {
-    pic.src = url;
-    clearTimeout(timer);
-    timer = setTimeout(() => { pic.src = evilOn ? 'don-evil.png' : 'don.png'; }, GIF_MS);
-  }
-
   countEl.textContent = count.toLocaleString();
   try { localStorage.setItem('don-counter', String(count)); } catch (e) {}
   if (window.donOnlineAdd) window.donOnlineAdd(evilOn && !evilPreview);
   if (window.donPreviewEvil) window.donPreviewEvil();
+  if (evilOn) return; // Evil Don's gif keeps looping on its own
+
+  n++;
+  let url;
+  if (blob) {
+    url = URL.createObjectURL(blob);
+    if (lastUrl) { const old = lastUrl; setTimeout(() => URL.revokeObjectURL(old), 1000); }
+    lastUrl = url;
+  } else {
+    url = 'don-laugh.gif?r=' + n;
+  }
+  if (party || lucky) { URL.revokeObjectURL(url); lastUrl = null; if (party) startParty(); else startRare(); }
+  else {
+    pic.src = url;
+    clearTimeout(timer);
+    timer = setTimeout(() => { pic.src = 'don.png'; }, GIF_MS);
+  }
 }
 }
 </script>
