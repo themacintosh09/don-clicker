@@ -23,7 +23,8 @@
   if (!pid) { pid = newId(); store.set('don-player', pid); }
   let seq = store.get('don-seq', 0);
   let pending = store.get('don-pending', 0);
-  let inflight = store.get('don-inflight', null); // {seq, n}: a batch that may not have arrived yet
+  let pendingBoost = store.get('don-pending-boost', 0); // taps made during a power-up (the server checks them)
+  let inflight = store.get('don-inflight', null); // {seq, n, b}: a batch that may not have arrived yet
   let serverTotal = null, myClicks = null, myName = store.get('don-name', ''), sending = false, nextTry = 0;
   let wantName = store.get('don-name-want', ''); // picked on the name screen, not yet saved on the server
 
@@ -39,13 +40,16 @@
   const globalEl = $('global'), gcount = $('gcount');
   function showTotal() {
     if (serverTotal === null) return;
-    const mine = pending + (inflight ? inflight.n : 0);
+    const mult = window.donBoostMult || 5;
+    const mine = pending + (inflight ? inflight.n : 0) + (pendingBoost + (inflight && inflight.b || 0)) * mult;
     gcount.textContent = (serverTotal + mine).toLocaleString();
     globalEl.hidden = false;
   }
 
-  window.donOnlineAdd = () => {
-    pending++; store.set('don-pending', pending); showTotal();
+  window.donOnlineAdd = boosted => {
+    if (boosted) { pendingBoost++; store.set('don-pending-boost', pendingBoost); }
+    else { pending++; store.set('don-pending', pending); }
+    showTotal();
     if (wantName && !inflight) { nextTry = 0; send(); } // first tap: create the player now so the name can be saved
   };
 
@@ -94,23 +98,29 @@
   function send(keepalive) {
     if (sending || Date.now() < nextTry) return Promise.resolve();
     if (!inflight) {
-      if (pending < 1) return Promise.resolve();
-      const n = Math.min(pending, MAX_BATCH);
-      seq++; inflight = { seq, n }; pending -= n;
-      store.set('don-seq', seq); store.set('don-inflight', inflight); store.set('don-pending', pending);
+      if (pending < 1 && pendingBoost < 1) return Promise.resolve();
+      const n = Math.min(pending, MAX_BATCH), b = Math.min(pendingBoost, MAX_BATCH);
+      seq++; inflight = { seq, n, b }; pending -= n; pendingBoost -= b;
+      store.set('don-seq', seq); store.set('don-inflight', inflight); store.set('don-pending', pending); store.set('don-pending-boost', pendingBoost);
     }
     sending = true;
     const batch = inflight;
-    return rpc('don_submit', { p_id: pid, p_seq: batch.seq, p_clicks: batch.n }, keepalive).then(res => {
+    return rpc('don_submit', { p_id: pid, p_seq: batch.seq, p_clicks: batch.n, p_boost: batch.b || 0 }, keepalive).then(res => {
       if (res.ok || res.reason === 'replay' || res.reason === 'bad_request' || res.reason === 'too_many_players') {
         inflight = null; store.set('don-inflight', null);
-        if (res.ok) { serverTotal = res.total; myClicks = res.clicks; if (wantName) claimName(); }
+        if (res.ok) {
+          serverTotal = res.total; myClicks = res.clicks; if (wantName) claimName();
+          if (res.spawn && window.donSpawn) window.donSpawn(res.spawn); // time for a power-up
+        }
       } else if (res.reason === 'too_fast') {
         nextTry = Date.now() + 1000 * (res.retry_in || 2);
       }
     }).catch(() => { nextTry = Date.now() + 5000; }) // offline: keep the batch, try again later
       .finally(() => { sending = false; showTotal(); });
   }
+
+  // catching a power-up: the server checks the secret ticket and starts the boost window
+  window.donCatch = ticket => rpc('don_catch', { p_id: pid, p_ticket: ticket });
 
   // ---------- leaderboard ----------
   const lb = $('lb'), list = $('lb-list'), me = $('lb-me');
