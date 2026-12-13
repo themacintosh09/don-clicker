@@ -1,0 +1,121 @@
+// Global Don Counter + all-time leaderboard.
+// Talks to a free Supabase database. All the cheat checks happen there (backend/supabase-setup.sql);
+// this file only batches clicks and shows the results.
+(() => {
+  // Fill these two in from Supabase (Connect button, or Settings > API Keys). Both are safe to be public.
+  const SUPABASE_URL = '';
+  const SUPABASE_KEY = '';
+  if (!SUPABASE_URL || !SUPABASE_KEY) return; // not set up yet: the page works exactly as before
+
+  const SEND_EVERY_MS = 8000;   // clicks are saved up and sent in one batch this often
+  const BOARD_EVERY_MS = 30000; // how often the global count refreshes when you aren't tapping
+  const MAX_BATCH = 1000;
+
+  const $ = id => document.getElementById(id);
+  const store = {
+    get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
+    set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
+  };
+  const newId = () => (crypto.randomUUID ? crypto.randomUUID()
+    : '10000000-1000-4000-8000-100000000000'.replace(/[018]/g, c => (c ^ crypto.getRandomValues(new Uint8Array(1))[0] & 15 >> c / 4).toString(16)));
+
+  let pid = store.get('don-player', null);
+  if (!pid) { pid = newId(); store.set('don-player', pid); }
+  let seq = store.get('don-seq', 0);
+  let pending = store.get('don-pending', 0);
+  let inflight = store.get('don-inflight', null); // {seq, n}: a batch that may not have arrived yet
+  let serverTotal = null, myClicks = null, myName = store.get('don-name', ''), sending = false, nextTry = 0;
+
+  function rpc(fn, args, keepalive) {
+    return fetch(SUPABASE_URL.replace(/\/$/, '') + '/rest/v1/rpc/' + fn, {
+      method: 'POST', keepalive: !!keepalive,
+      headers: { 'apikey': SUPABASE_KEY, 'Content-Type': 'application/json' },
+      body: JSON.stringify(args)
+    }).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); });
+  }
+
+  // ---------- global counter ----------
+  const globalEl = $('global'), gcount = $('gcount');
+  function showTotal() {
+    if (serverTotal === null) return;
+    const mine = pending + (inflight ? inflight.n : 0);
+    gcount.textContent = (serverTotal + mine).toLocaleString();
+    globalEl.hidden = false;
+  }
+
+  window.donOnlineAdd = () => {
+    pending++; store.set('don-pending', pending); showTotal();
+  };
+
+  function send(keepalive) {
+    if (sending || Date.now() < nextTry) return Promise.resolve();
+    if (!inflight) {
+      if (pending < 1) return Promise.resolve();
+      const n = Math.min(pending, MAX_BATCH);
+      seq++; inflight = { seq, n }; pending -= n;
+      store.set('don-seq', seq); store.set('don-inflight', inflight); store.set('don-pending', pending);
+    }
+    sending = true;
+    const batch = inflight;
+    return rpc('don_submit', { p_id: pid, p_seq: batch.seq, p_clicks: batch.n }, keepalive).then(res => {
+      if (res.ok || res.reason === 'replay' || res.reason === 'bad_request' || res.reason === 'too_many_players') {
+        inflight = null; store.set('don-inflight', null);
+        if (res.ok) { serverTotal = res.total; myClicks = res.clicks; }
+      } else if (res.reason === 'too_fast') {
+        nextTry = Date.now() + 1000 * (res.retry_in || 2);
+      }
+    }).catch(() => { nextTry = Date.now() + 5000; }) // offline: keep the batch, try again later
+      .finally(() => { sending = false; showTotal(); });
+  }
+
+  // ---------- leaderboard ----------
+  const lb = $('lb'), list = $('lb-list'), me = $('lb-me'), form = $('lb-form'), input = $('lb-name'), msg = $('lb-msg');
+  lb.hidden = false;
+  input.value = myName;
+
+  function loadBoard() {
+    return rpc('don_board', { p_id: pid }).then(res => {
+      serverTotal = res.total; showTotal();
+      list.textContent = '';
+      res.top.forEach((row, i) => {
+        const li = document.createElement('li');
+        const nm = document.createElement('span'); nm.className = 'n'; nm.textContent = (i + 1) + '. ' + row.name;
+        const ct = document.createElement('span'); ct.className = 'c'; ct.textContent = Number(row.clicks).toLocaleString();
+        li.append(nm, ct);
+        if (myName && row.name.toLowerCase() === myName.toLowerCase()) li.className = 'me';
+        list.appendChild(li);
+      });
+      if (!res.top.length) { const li = document.createElement('li'); li.className = 'empty'; li.textContent = 'No one yet. Be the first!'; list.appendChild(li); }
+      if (res.me && res.me.name) {
+        me.textContent = 'You: #' + res.me.rank + ' with ' + Number(res.me.clicks).toLocaleString();
+      } else {
+        me.textContent = 'Type your name to get on the board.';
+      }
+    }).catch(() => { if (lb.open) me.textContent = "Couldn't load the leaderboard. Try again soon."; });
+  }
+
+  lb.addEventListener('toggle', () => { if (lb.open) send().then(loadBoard); });
+  // close the dropdown when tapping anywhere else
+  document.addEventListener('pointerdown', e => { if (lb.open && !lb.contains(e.target)) lb.open = false; });
+
+  form.addEventListener('submit', e => {
+    e.preventDefault();
+    const name = input.value.replace(/\s+/g, ' ').trim();
+    if (name.length < 2 || name.length > 16) { msg.textContent = 'Use 2 to 16 characters.'; return; }
+    if (!/^[A-Za-z0-9 ._'-]+$/.test(name)) { msg.textContent = 'Use letters, numbers and spaces only.'; return; }
+    msg.textContent = 'Saving…';
+    nextTry = 0;
+    send().then(() => rpc('don_set_name', { p_id: pid, p_name: name })).then(res => {
+      if (res.ok) { myName = res.name; store.set('don-name', myName); input.value = myName; msg.textContent = 'Saved!'; loadBoard(); }
+      else msg.textContent = res.reason;
+    }).catch(() => { msg.textContent = "Couldn't save. Check your connection."; });
+  });
+
+  // ---------- timers ----------
+  setInterval(() => { if (!document.hidden) send(); }, SEND_EVERY_MS);
+  setInterval(() => { if (!document.hidden && !pending && !inflight) loadBoard(); }, BOARD_EVERY_MS);
+  const flushNow = () => { nextTry = 0; send(true); };
+  document.addEventListener('visibilitychange', () => { if (document.hidden) flushNow(); else loadBoard(); });
+  window.addEventListener('pagehide', flushNow);
+  send().then(loadBoard);
+})();

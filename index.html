@@ -27,7 +27,7 @@
 html,body{margin:0;background:#fff;color:#000;touch-action:manipulation;-webkit-tap-highlight-color:transparent;-webkit-text-size-adjust:100%;overscroll-behavior:none}
 body{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 body{min-height:100vh;min-height:100svh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:24px;padding:max(16px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) max(16px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left));box-sizing:border-box;font:600 clamp(22px,6vw,28px)/1.2 system-ui,-apple-system,sans-serif;text-align:center}
-#don{appearance:none;border:0;background:none;padding:0;cursor:pointer;width:min(92vw,486px,calc((100svh - 110px) * 486 / 418));touch-action:none;-webkit-tap-highlight-color:transparent;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
+#don{appearance:none;border:0;background:none;padding:0;cursor:pointer;width:min(92vw,486px,calc((100svh - 140px) * 486 / 418));touch-action:none;-webkit-tap-highlight-color:transparent;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
 #don img,#don video{-webkit-touch-callout:none;pointer-events:none}
 #don:focus-visible{outline:3px solid #000;outline-offset:6px}
 #don.squish img{animation:squish .14s ease-out}
@@ -38,10 +38,38 @@ body{min-height:100vh;min-height:100svh;display:flex;flex-direction:column;align
 #don video{display:block;width:100%;aspect-ratio:16/9;object-fit:contain}
 #don.party img,#don:not(.party) video{display:none}
 #don img{display:block;width:100%;aspect-ratio:486/418;object-fit:contain;user-select:none;-webkit-user-drag:none}
+#global{font-size:.62em;font-weight:500;color:#555;margin-top:6px}
+#global[hidden],#lb[hidden]{display:none}
+#lb{position:fixed;top:max(10px,env(safe-area-inset-top));right:max(10px,env(safe-area-inset-right));z-index:5;font:500 15px/1.3 system-ui,-apple-system,sans-serif;text-align:left}
+#lb summary{list-style:none;cursor:pointer;padding:7px 12px;border:1px solid #ddd;border-radius:999px;background:#fff;color:#333;margin-left:auto;width:max-content}
+#lb summary::-webkit-details-marker{display:none}
+#lb summary::after{content:" \25BE"}
+#lb[open] summary::after{content:" \25B4"}
+#lb summary:focus-visible{outline:3px solid #000;outline-offset:2px}
+#lb .panel{margin-top:8px;width:min(300px,calc(100vw - 20px));max-height:min(70vh,520px);overflow:auto;background:#fff;border:1px solid #ddd;border-radius:14px;box-shadow:0 8px 30px rgba(0,0,0,.12);padding:14px;box-sizing:border-box}
+#lb h2{font-size:16px;margin:0 0 10px}
+#lb form{display:flex;gap:6px}
+#lb input{flex:1;min-width:0;font:16px system-ui,-apple-system,sans-serif;padding:7px 9px;border:1px solid #ccc;border-radius:8px;-webkit-user-select:text;user-select:text}
+#lb button{font:600 15px system-ui,-apple-system,sans-serif;padding:7px 12px;border:0;border-radius:8px;background:#000;color:#fff;cursor:pointer}
+#lb-msg{min-height:1.3em;font-size:13px;color:#666;margin:4px 0 6px}
+#lb-me{font-size:14px;margin:0 0 8px;color:#333}
+#lb ol{list-style:none;margin:0;padding:0}
+#lb li{display:flex;justify-content:space-between;gap:10px;padding:5px 2px;border-top:1px solid #f0f0f0}
+#lb li .n{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#lb li .c{font-variant-numeric:tabular-nums}
+#lb li.me{font-weight:700}
+#lb li.empty{color:#777}
 </style>
 </head>
 <body>
-<div id="counter" aria-live="polite">Don Counter: <span id="count">0</span></div>
+<div id="counter" aria-live="polite">Don Counter: <span id="count">0</span><div id="global" hidden>Everyone's Don Counter: <span id="gcount">0</span></div></div>
+<details id="lb" hidden><summary>🏆 Leaderboard</summary><div class="panel">
+<h2>All-time leaderboard</h2>
+<form id="lb-form" autocomplete="off"><input id="lb-name" maxlength="16" placeholder="Your name" aria-label="Your name" enterkeyhint="done"><button type="submit">Save</button></form>
+<div id="lb-msg" aria-live="polite"></div>
+<p id="lb-me"></p>
+<ol id="lb-list"></ol>
+</div></details>
 <button id="don" aria-label="Click Don"><img id="pic" src="don.png" alt="Don" draggable="false"><video id="cheer" src="don-cheer.mp4" muted loop playsinline preload="auto" aria-label="Don cheering"></video></button>
 <img src="don-laugh.gif" alt="" hidden>
 <script>
@@ -169,8 +197,10 @@ function hit(cx, cy) {
 
   countEl.textContent = count.toLocaleString();
   try { localStorage.setItem('don-counter', String(count)); } catch (e) {}
+  if (window.donOnlineAdd) window.donOnlineAdd();
 }
 }
 </script>
+<script src="online.js"></script>
 </body>
 </html>
